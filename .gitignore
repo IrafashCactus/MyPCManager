@@ -1,0 +1,25 @@
+# Build artifacts
+build/*
+!build/.gitkeep
+*.exe
+*.dll
+*.o
+*.d
+*.res
+*.map
+
+# Editor and IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Runtime logs and temporary data
+*.log
+*.tmp

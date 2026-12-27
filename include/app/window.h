@@ -1,0 +1,59 @@
+#ifndef MPM_APP_WINDOW_H
+#define MPM_APP_WINDOW_H
+
+/**
+ * @file window.h
+ * @brief Native Win32 main window lifecycle declarations.
+ */
+
+#include <windows.h>
+
+#include "common.h"
+
+/**
+ * @brief Holds state for the application's main Win32 window.
+ */
+typedef struct MpmWindow {
+    HINSTANCE instance;
+    HWND handle;
+    const wchar_t *class_name;
+    int width;
+    int height;
+    int is_registered;
+} MpmWindow;
+
+/**
+ * @brief Registers the window class and creates the main application window.
+ *
+ * @param window Pointer to an uninitialized or zeroed MpmWindow structure.
+ * @param instance Application module instance handle from wWinMain.
+ * @param title Wide-string caption for the window title bar.
+ * @param width Initial window width in pixels.
+ * @param height Initial window height in pixels.
+ * @return MPM_OK on success, or an error status on failure.
+ */
+MpmStatus mpm_window_create(MpmWindow *window,
+                            HINSTANCE instance,
+                            const wchar_t *title,
+                            int width,
+                            int height);
+
+/**
+ * @brief Displays and updates the main window.
+ *
+ * @param window Initialized MpmWindow pointer.
+ * @param show_command Show flag passed to wWinMain (e.g., SW_SHOWDEFAULT).
+ * @return MPM_OK on success, or MPM_ERR_INVALID_ARG if the window is invalid.
+ */
+MpmStatus mpm_window_show(const MpmWindow *window, int show_command);
+
+/**
+ * @brief Destroys the window handle (if alive) and unregisters its class.
+ *
+ * Safe to call multiple times or on a partially initialized structure.
+ *
+ * @param window Pointer to the MpmWindow to clean up.
+ */
+void mpm_window_destroy(MpmWindow *window);
+
+#endif /* MPM_APP_WINDOW_H */

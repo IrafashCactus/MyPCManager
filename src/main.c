@@ -15,7 +15,7 @@ int WINAPI wWinMain(HINSTANCE instance,
                     HINSTANCE prev_instance,
                     PWSTR cmd_line,
                     int show_command) {
-    MpmApp app;
+    MpmApp app = {0};
     MpmStatus status;
     int exit_code;
 

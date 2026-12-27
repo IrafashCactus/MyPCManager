@@ -10,7 +10,7 @@ MpmStatus mpm_win32_format_error(DWORD error_code,
                                  size_t buffer_len) {
     DWORD written;
 
-    if (buffer == NULL || buffer_len == 0) {
+    if (buffer == NULL || buffer_len == 0 || buffer_len > (size_t)MAXDWORD) {
         return MPM_ERR_INVALID_ARG;
     }
 

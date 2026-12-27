@@ -48,7 +48,7 @@ DEPS := $(OBJS:.o=.d)
 
 .PHONY: all debug release clean help
 
-all: release
+all: $(BUILD_MODE)
 
 debug:
 	@$(MAKE) --no-print-directory BUILD_MODE=debug $(BUILD_DIR)/obj/debug/$(TARGET_NAME)

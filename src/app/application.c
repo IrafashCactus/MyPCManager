@@ -10,7 +10,7 @@
 #include "platform/windows_utils.h"
 
 #define MPM_DEFAULT_WINDOW_WIDTH  780
-#define MPM_DEFAULT_WINDOW_HEIGHT 700
+#define MPM_DEFAULT_WINDOW_HEIGHT 620
 
 MpmStatus mpm_app_init(MpmApp *app, HINSTANCE instance, int show_command) {
     MpmStatus status;

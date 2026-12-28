@@ -10,9 +10,19 @@
 
 #include "common.h"
 #include "modules/battery.h"
+#include "modules/cleaner.h"
 #include "modules/monitor.h"
 #include "modules/power.h"
 #include "modules/storage.h"
+
+/**
+ * @brief Active lower panel shown beneath the live System Monitor readout.
+ */
+typedef enum MpmViewId {
+    MPM_VIEW_STORAGE = 0,
+    MPM_VIEW_POWER,
+    MPM_VIEW_CLEANER
+} MpmViewId;
 
 /**
  * @brief Holds state for the application's main Win32 window.
@@ -25,6 +35,12 @@ typedef struct MpmWindow {
     int height;
     int is_registered;
     int timer_active;
+
+    /* View switcher */
+    MpmViewId active_view;
+    HWND tab_storage_button;
+    HWND tab_power_button;
+    HWND tab_cleaner_button;
 
     /* System Monitor state */
     MpmCpuSampler cpu_sampler;
@@ -69,17 +85,33 @@ typedef struct MpmWindow {
     HWND power_restart_now_button;
     HWND power_status_label;
     MpmPowerSchedule power_schedule;
+
+    /* Safe Cleaner child controls & worker state */
+    HWND cleaner_heading;
+    HWND cleaner_user_temp_check;
+    HWND cleaner_win_temp_check;
+    HWND cleaner_recycle_check;
+    HWND cleaner_scan_button;
+    HWND cleaner_clean_button;
+    HWND cleaner_cancel_button;
+    HWND cleaner_status_label;
+    HWND cleaner_report_edit;
+
+    CRITICAL_SECTION cleaner_cs;
+    int cleaner_cs_ready;
+    HANDLE cleaner_thread;
+    volatile LONG cleaner_cancel_flag;
+    int cleaner_running;
+    int cleaner_mode_execute; /* 0 = scan, 1 = execute */
+    uint32_t cleaner_requested_cats;
+    MpmStatus cleaner_final_status;
+    MpmCleanupPlan cleaner_plan;
+    MpmCleanupPlan cleaner_pending_plan;
+    MpmCleanupSummary cleaner_shared_summary;
 } MpmWindow;
 
 /**
  * @brief Registers the window class and creates the main application window.
- *
- * @param window Pointer to an uninitialized or zeroed MpmWindow structure.
- * @param instance Application module instance handle from wWinMain.
- * @param title Wide-string caption for the window title bar.
- * @param width Initial window width in pixels.
- * @param height Initial window height in pixels.
- * @return MPM_OK on success, or an error status on failure.
  */
 MpmStatus mpm_window_create(MpmWindow *window,
                             HINSTANCE instance,
@@ -89,19 +121,11 @@ MpmStatus mpm_window_create(MpmWindow *window,
 
 /**
  * @brief Displays and updates the main window.
- *
- * @param window Initialized MpmWindow pointer.
- * @param show_command Show flag passed to wWinMain (e.g., SW_SHOWDEFAULT).
- * @return MPM_OK on success, or MPM_ERR_INVALID_ARG if the window is invalid.
  */
 MpmStatus mpm_window_show(const MpmWindow *window, int show_command);
 
 /**
  * @brief Destroys the window handle (if alive) and unregisters its class.
- *
- * Safe to call multiple times or on a partially initialized structure.
- *
- * @param window Pointer to the MpmWindow to clean up.
  */
 void mpm_window_destroy(MpmWindow *window);
 

@@ -1,6 +1,7 @@
 /**
  * @file window.c
- * @brief Native Win32 main window for System Monitor and Storage Scanner.
+ * @brief Native Win32 main window hosting System Monitor, Storage Scanner,
+ *        Power Management, and Safe Cleaner.
  */
 
 #include "app/window.h"
@@ -12,13 +13,17 @@
 #include <string.h>
 #include <wchar.h>
 
-#define MPM_MONITOR_TIMER_ID     1
-#define MPM_MONITOR_INTERVAL_MS  1000
-#define MPM_BYTES_PER_GIB        (1024.0 * 1024.0 * 1024.0)
-#define MPM_WINDOW_PADDING_PX    20
-#define MPM_MONITOR_AREA_HEIGHT  130
-#define MPM_POWER_AREA_HEIGHT    136
-#define MPM_MAX_DRIVES_DISPLAY   32
+#define MPM_MONITOR_TIMER_ID       1
+#define MPM_MONITOR_INTERVAL_MS    1000
+#define MPM_BYTES_PER_GIB          (1024.0 * 1024.0 * 1024.0)
+#define MPM_WINDOW_PADDING_PX      20
+#define MPM_MONITOR_AREA_HEIGHT    130
+#define MPM_TAB_BAR_HEIGHT         30
+#define MPM_MAX_DRIVES_DISPLAY     32
+
+#define MPM_ID_TAB_STORAGE         901
+#define MPM_ID_TAB_POWER           902
+#define MPM_ID_TAB_CLEANER         903
 
 #define MPM_ID_STORAGE_BROWSE      1001
 #define MPM_ID_STORAGE_SCAN        1002
@@ -33,14 +38,20 @@
 #define MPM_ID_POWER_SHUTDOWN_NOW  2007
 #define MPM_ID_POWER_RESTART_NOW   2008
 
-#define MPM_WM_SCAN_PROGRESS     (WM_APP + 1)
-#define MPM_WM_SCAN_DONE         (WM_APP + 2)
+#define MPM_ID_CLEANER_USER_TEMP   3001
+#define MPM_ID_CLEANER_WIN_TEMP    3002
+#define MPM_ID_CLEANER_RECYCLE     3003
+#define MPM_ID_CLEANER_SCAN        3004
+#define MPM_ID_CLEANER_CLEAN       3005
+#define MPM_ID_CLEANER_CANCEL      3006
+
+#define MPM_WM_SCAN_PROGRESS       (WM_APP + 1)
+#define MPM_WM_SCAN_DONE           (WM_APP + 2)
+#define MPM_WM_CLEANER_PROGRESS    (WM_APP + 3)
+#define MPM_WM_CLEANER_DONE        (WM_APP + 4)
 
 static const wchar_t *const MPM_WINDOW_CLASS_NAME = L"MyPCManagerMainWindow";
 
-/**
- * @brief Appends formatted text safely to a fixed-size wide buffer.
- */
 static void append_wstr(wchar_t *dst, size_t dst_cap, const wchar_t *src) {
     size_t cur_len;
     size_t src_len;
@@ -63,6 +74,74 @@ static void append_wstr(wchar_t *dst, size_t dst_cap, const wchar_t *src) {
 
     memcpy(dst + cur_len, src, copy_len * sizeof(wchar_t));
     dst[cur_len + copy_len] = L'\0';
+}
+
+static void mpm_window_apply_font(HWND control, HGDIOBJ font) {
+    if (control != NULL && font != NULL) {
+        SendMessageW(control, WM_SETFONT, (WPARAM)font, TRUE);
+    }
+}
+
+static void mpm_show_ctrl(HWND ctrl, int visible) {
+    if (ctrl != NULL) {
+        ShowWindow(ctrl, visible ? SW_SHOW : SW_HIDE);
+    }
+}
+
+static void mpm_window_update_view_visibility(MpmWindow *window) {
+    int show_storage = (window->active_view == MPM_VIEW_STORAGE);
+    int show_power = (window->active_view == MPM_VIEW_POWER);
+    int show_cleaner = (window->active_view == MPM_VIEW_CLEANER);
+
+    if (window->tab_storage_button != NULL) {
+        EnableWindow(window->tab_storage_button, !show_storage);
+    }
+    if (window->tab_power_button != NULL) {
+        EnableWindow(window->tab_power_button, !show_power);
+    }
+    if (window->tab_cleaner_button != NULL) {
+        EnableWindow(window->tab_cleaner_button, !show_cleaner);
+    }
+
+    /* Storage panel */
+    mpm_show_ctrl(window->storage_heading, show_storage);
+    mpm_show_ctrl(window->drives_edit, show_storage);
+    mpm_show_ctrl(window->folder_edit, show_storage);
+    mpm_show_ctrl(window->browse_button, show_storage);
+    mpm_show_ctrl(window->scan_button, show_storage);
+    mpm_show_ctrl(window->cancel_button, show_storage);
+    mpm_show_ctrl(window->status_label, show_storage);
+    mpm_show_ctrl(window->results_edit, show_storage);
+
+    /* Power panel */
+    mpm_show_ctrl(window->power_heading, show_power);
+    mpm_show_ctrl(window->power_shutdown_radio, show_power);
+    mpm_show_ctrl(window->power_restart_radio, show_power);
+    mpm_show_ctrl(window->power_delay_label, show_power);
+    mpm_show_ctrl(window->power_delay_edit, show_power);
+    mpm_show_ctrl(window->power_unit_combo, show_power);
+    mpm_show_ctrl(window->power_schedule_button, show_power);
+    mpm_show_ctrl(window->power_cancel_button, show_power);
+    mpm_show_ctrl(window->power_countdown_label, show_power);
+    mpm_show_ctrl(window->power_immediate_label, show_power);
+    mpm_show_ctrl(window->power_shutdown_now_button, show_power);
+    mpm_show_ctrl(window->power_restart_now_button, show_power);
+    mpm_show_ctrl(window->power_status_label, show_power);
+
+    /* Cleaner panel */
+    mpm_show_ctrl(window->cleaner_heading, show_cleaner);
+    mpm_show_ctrl(window->cleaner_user_temp_check, show_cleaner);
+    mpm_show_ctrl(window->cleaner_win_temp_check, show_cleaner);
+    mpm_show_ctrl(window->cleaner_recycle_check, show_cleaner);
+    mpm_show_ctrl(window->cleaner_scan_button, show_cleaner);
+    mpm_show_ctrl(window->cleaner_clean_button, show_cleaner);
+    mpm_show_ctrl(window->cleaner_cancel_button, show_cleaner);
+    mpm_show_ctrl(window->cleaner_status_label, show_cleaner);
+    mpm_show_ctrl(window->cleaner_report_edit, show_cleaner);
+}
+
+static int mpm_panel_top_y(void) {
+    return MPM_MONITOR_AREA_HEIGHT + MPM_TAB_BAR_HEIGHT + 12;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -238,6 +317,54 @@ static void mpm_window_paint(HWND hwnd, const MpmWindow *window) {
     }
 
     EndPaint(hwnd, &ps);
+}
+
+/* -------------------------------------------------------------------------- */
+/* View switcher bar                                                          */
+/* -------------------------------------------------------------------------- */
+
+static void mpm_window_layout_tabs(MpmWindow *window) {
+    int pad = MPM_WINDOW_PADDING_PX;
+    int y = MPM_MONITOR_AREA_HEIGHT;
+    int tab_w = 140;
+    int gap = 8;
+
+    if (window->tab_storage_button != NULL) {
+        MoveWindow(window->tab_storage_button, pad, y, tab_w, MPM_TAB_BAR_HEIGHT - 2, TRUE);
+    }
+    if (window->tab_power_button != NULL) {
+        MoveWindow(window->tab_power_button, pad + tab_w + gap, y, tab_w, MPM_TAB_BAR_HEIGHT - 2, TRUE);
+    }
+    if (window->tab_cleaner_button != NULL) {
+        MoveWindow(window->tab_cleaner_button, pad + (tab_w + gap) * 2, y, tab_w, MPM_TAB_BAR_HEIGHT - 2, TRUE);
+    }
+}
+
+static void mpm_window_create_tabs(HWND hwnd, MpmWindow *window) {
+    HGDIOBJ font = GetStockObject(DEFAULT_GUI_FONT);
+
+    window->tab_storage_button = CreateWindowExW(
+        0, L"BUTTON", L"Storage Scanner",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_STORAGE, window->instance, NULL);
+
+    window->tab_power_button = CreateWindowExW(
+        0, L"BUTTON", L"Power Management",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_POWER, window->instance, NULL);
+
+    window->tab_cleaner_button = CreateWindowExW(
+        0, L"BUTTON", L"Safe Cleaner",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_CLEANER, window->instance, NULL);
+
+    mpm_window_apply_font(window->tab_storage_button, font);
+    mpm_window_apply_font(window->tab_power_button, font);
+    mpm_window_apply_font(window->tab_cleaner_button, font);
+    mpm_window_layout_tabs(window);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -547,23 +674,16 @@ static void mpm_window_format_scan_results(const MpmStorageScanResult *res,
     }
 }
 
-static void mpm_window_apply_font(HWND control, HGDIOBJ font) {
-    if (control != NULL && font != NULL) {
-        SendMessageW(control, WM_SETFONT, (WPARAM)font, TRUE);
-    }
-}
-
 static void mpm_window_layout_storage_controls(MpmWindow *window,
                                                int client_width,
                                                int client_height) {
     int pad = MPM_WINDOW_PADDING_PX;
     int inner_w = client_width - (pad * 2);
-    int y = MPM_MONITOR_AREA_HEIGHT + 6;
+    int y = mpm_panel_top_y();
     int btn_w = 82;
     int btn_gap = 8;
-    int row_h = 24;
-    int drives_h = 72;
-    int storage_bottom;
+    int row_h = 26;
+    int drives_h = 92;
     int results_h;
     int folder_edit_w;
 
@@ -572,14 +692,14 @@ static void mpm_window_layout_storage_controls(MpmWindow *window,
     }
 
     if (window->storage_heading != NULL) {
-        MoveWindow(window->storage_heading, pad, y, inner_w, 18, TRUE);
+        MoveWindow(window->storage_heading, pad, y, inner_w, 20, TRUE);
     }
-    y += 20;
+    y += 22;
 
     if (window->drives_edit != NULL) {
         MoveWindow(window->drives_edit, pad, y, inner_w, drives_h, TRUE);
     }
-    y += drives_h + 8;
+    y += drives_h + 10;
 
     folder_edit_w = inner_w - (btn_w * 3) - (btn_gap * 3);
     if (folder_edit_w < 100) {
@@ -591,37 +711,24 @@ static void mpm_window_layout_storage_controls(MpmWindow *window,
     }
     if (window->browse_button != NULL) {
         MoveWindow(window->browse_button,
-                   pad + folder_edit_w + btn_gap,
-                   y,
-                   btn_w,
-                   row_h,
-                   TRUE);
+                   pad + folder_edit_w + btn_gap, y, btn_w, row_h, TRUE);
     }
     if (window->scan_button != NULL) {
         MoveWindow(window->scan_button,
-                   pad + folder_edit_w + btn_w + (btn_gap * 2),
-                   y,
-                   btn_w,
-                   row_h,
-                   TRUE);
+                   pad + folder_edit_w + btn_w + (btn_gap * 2), y, btn_w, row_h, TRUE);
     }
     if (window->cancel_button != NULL) {
         MoveWindow(window->cancel_button,
-                   pad + folder_edit_w + (btn_w * 2) + (btn_gap * 3),
-                   y,
-                   btn_w,
-                   row_h,
-                   TRUE);
+                   pad + folder_edit_w + (btn_w * 2) + (btn_gap * 3), y, btn_w, row_h, TRUE);
     }
-    y += row_h + 6;
+    y += row_h + 8;
 
     if (window->status_label != NULL) {
-        MoveWindow(window->status_label, pad, y, inner_w, 18, TRUE);
+        MoveWindow(window->status_label, pad, y, inner_w, 20, TRUE);
     }
-    y += 20;
+    y += 22;
 
-    storage_bottom = client_height - MPM_POWER_AREA_HEIGHT - pad;
-    results_h = storage_bottom - y - 10;
+    results_h = client_height - y - pad;
     if (results_h < 80) {
         results_h = 80;
     }
@@ -629,6 +736,84 @@ static void mpm_window_layout_storage_controls(MpmWindow *window,
     if (window->results_edit != NULL) {
         MoveWindow(window->results_edit, pad, y, inner_w, results_h, TRUE);
     }
+}
+
+static void mpm_window_create_storage_controls(HWND hwnd, MpmWindow *window) {
+    HGDIOBJ font = GetStockObject(DEFAULT_GUI_FONT);
+    RECT client;
+
+    window->storage_heading = CreateWindowExW(
+        0, L"STATIC",
+        L"Storage Scanner (Read-Only)  —  Available Drives & Folder Analysis",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->drives_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->folder_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | ES_READONLY | ES_AUTOHSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->browse_button = CreateWindowExW(
+        0, L"BUTTON", L"Browse...",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_STORAGE_BROWSE, window->instance, NULL);
+
+    window->scan_button = CreateWindowExW(
+        0, L"BUTTON", L"Scan",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_STORAGE_SCAN, window->instance, NULL);
+
+    window->cancel_button = CreateWindowExW(
+        0, L"BUTTON", L"Cancel",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_STORAGE_CANCEL, window->instance, NULL);
+
+    window->status_label = CreateWindowExW(
+        0, L"STATIC", L"Ready — select a folder to scan.",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->results_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL |
+            ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    mpm_window_apply_font(window->storage_heading, font);
+    mpm_window_apply_font(window->drives_edit, font);
+    mpm_window_apply_font(window->folder_edit, font);
+    mpm_window_apply_font(window->browse_button, font);
+    mpm_window_apply_font(window->scan_button, font);
+    mpm_window_apply_font(window->cancel_button, font);
+    mpm_window_apply_font(window->status_label, font);
+    mpm_window_apply_font(window->results_edit, font);
+
+    GetClientRect(hwnd, &client);
+    mpm_window_layout_storage_controls(window, client.right, client.bottom);
+    mpm_window_populate_drives(window);
+}
+
+static void mpm_window_stop_scan_thread(MpmWindow *window) {
+    if (window->scan_thread != NULL) {
+        InterlockedExchange(&window->scan_cancel_flag, 1);
+        WaitForSingleObject(window->scan_thread, INFINITE);
+        CloseHandle(window->scan_thread);
+        window->scan_thread = NULL;
+    }
+    window->scan_running = 0;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -691,9 +876,7 @@ static void mpm_window_handle_power_schedule(MpmWindow *window) {
     }
 
     is_restart = (SendMessageW(window->power_restart_radio,
-                               BM_GETCHECK,
-                               0,
-                               0) == BST_CHECKED);
+                               BM_GETCHECK, 0, 0) == BST_CHECKED);
     action_name = is_restart ? L"Restart" : L"Shutdown";
 
     delay_text[0] = L'\0';
@@ -710,9 +893,7 @@ static void mpm_window_handle_power_schedule(MpmWindow *window) {
                                    (MpmDelayUnit)unit_index,
                                    &delay_seconds);
     if (status != MPM_OK) {
-        mpm_power_format_error(status,
-                               0,
-                               err_msg,
+        mpm_power_format_error(status, 0, err_msg,
                                sizeof(err_msg) / sizeof(err_msg[0]));
         SetWindowTextW(window->power_status_label, err_msg);
         return;
@@ -745,15 +926,10 @@ static void mpm_window_handle_power_schedule(MpmWindow *window) {
                  : mpm_power_schedule_shutdown_ex(delay_seconds, &win32_err);
 
     if (status != MPM_OK) {
-        mpm_power_format_error(status,
-                               win32_err,
-                               err_msg,
+        mpm_power_format_error(status, win32_err, err_msg,
                                sizeof(err_msg) / sizeof(err_msg[0]));
         SetWindowTextW(window->power_status_label, err_msg);
-        MessageBoxW(window->handle,
-                    err_msg,
-                    MPM_APP_NAME,
-                    MB_OK | MB_ICONERROR);
+        MessageBoxW(window->handle, err_msg, MPM_APP_NAME, MB_OK | MB_ICONERROR);
         return;
     }
 
@@ -787,9 +963,7 @@ static void mpm_window_handle_power_cancel(MpmWindow *window) {
 
     status = mpm_power_cancel_scheduled_ex(&win32_err);
     if (status != MPM_OK) {
-        mpm_power_format_error(status,
-                               win32_err,
-                               err_msg,
+        mpm_power_format_error(status, win32_err, err_msg,
                                sizeof(err_msg) / sizeof(err_msg[0]));
         SetWindowTextW(window->power_status_label, err_msg);
         if (win32_err == ERROR_NO_SHUTDOWN_IN_PROGRESS) {
@@ -835,15 +1009,10 @@ static void mpm_window_handle_power_immediate(MpmWindow *window, int is_restart)
                  ? mpm_power_schedule_restart_ex(0, &win32_err)
                  : mpm_power_schedule_shutdown_ex(0, &win32_err);
     if (status != MPM_OK) {
-        mpm_power_format_error(status,
-                               win32_err,
-                               err_msg,
+        mpm_power_format_error(status, win32_err, err_msg,
                                sizeof(err_msg) / sizeof(err_msg[0]));
         SetWindowTextW(window->power_status_label, err_msg);
-        MessageBoxW(window->handle,
-                    err_msg,
-                    MPM_APP_NAME,
-                    MB_OK | MB_ICONERROR);
+        MessageBoxW(window->handle, err_msg, MPM_APP_NAME, MB_OK | MB_ICONERROR);
         return;
     }
 
@@ -852,12 +1021,10 @@ static void mpm_window_handle_power_immediate(MpmWindow *window, int is_restart)
                               : L"Immediate shutdown requested from Windows.");
 }
 
-static void mpm_window_layout_power_controls(MpmWindow *window,
-                                             int client_width,
-                                             int client_height) {
+static void mpm_window_layout_power_controls(MpmWindow *window, int client_width) {
     int pad = MPM_WINDOW_PADDING_PX;
     int inner_w = client_width - (pad * 2);
-    int y = client_height - MPM_POWER_AREA_HEIGHT - pad + 4;
+    int y = mpm_panel_top_y();
     int x = pad;
 
     if (inner_w < 300) {
@@ -865,11 +1032,10 @@ static void mpm_window_layout_power_controls(MpmWindow *window,
     }
 
     if (window->power_heading != NULL) {
-        MoveWindow(window->power_heading, x, y, inner_w, 18, TRUE);
+        MoveWindow(window->power_heading, x, y, inner_w, 20, TRUE);
     }
-    y += 22;
+    y += 30;
 
-    /* Row 1: Action radios + Delay + Unit + Schedule + Cancel Scheduled */
     if (window->power_shutdown_radio != NULL) {
         MoveWindow(window->power_shutdown_radio, x, y + 2, 82, 22, TRUE);
     }
@@ -891,38 +1057,35 @@ static void mpm_window_layout_power_controls(MpmWindow *window,
     }
     x += 94;
     if (window->power_schedule_button != NULL) {
-        MoveWindow(window->power_schedule_button, x, y, 92, 24, TRUE);
+        MoveWindow(window->power_schedule_button, x, y, 92, 26, TRUE);
     }
     x += 100;
     if (window->power_cancel_button != NULL) {
-        MoveWindow(window->power_cancel_button, x, y, 118, 24, TRUE);
+        MoveWindow(window->power_cancel_button, x, y, 124, 26, TRUE);
     }
-    y += 30;
+    y += 42;
 
-    /* Row 2: Live countdown */
     if (window->power_countdown_label != NULL) {
-        MoveWindow(window->power_countdown_label, pad, y, inner_w, 18, TRUE);
+        MoveWindow(window->power_countdown_label, pad, y, inner_w, 24, TRUE);
     }
-    y += 24;
+    y += 36;
 
-    /* Row 3: Immediate actions (clearly separated from scheduling) */
     x = pad;
     if (window->power_immediate_label != NULL) {
-        MoveWindow(window->power_immediate_label, x, y + 4, 210, 18, TRUE);
+        MoveWindow(window->power_immediate_label, x, y + 4, 210, 20, TRUE);
     }
     x += 216;
     if (window->power_shutdown_now_button != NULL) {
-        MoveWindow(window->power_shutdown_now_button, x, y, 118, 24, TRUE);
+        MoveWindow(window->power_shutdown_now_button, x, y, 122, 26, TRUE);
     }
-    x += 126;
+    x += 130;
     if (window->power_restart_now_button != NULL) {
-        MoveWindow(window->power_restart_now_button, x, y, 110, 24, TRUE);
+        MoveWindow(window->power_restart_now_button, x, y, 114, 26, TRUE);
     }
-    y += 30;
+    y += 40;
 
-    /* Row 4: Success/error status */
     if (window->power_status_label != NULL) {
-        MoveWindow(window->power_status_label, pad, y, inner_w, 26, TRUE);
+        MoveWindow(window->power_status_label, pad, y, inner_w, 60, TRUE);
     }
 }
 
@@ -1009,7 +1172,6 @@ static void mpm_window_create_power_controls(HWND hwnd, MpmWindow *window) {
         0, 0, 0, 0,
         hwnd, NULL, window->instance, NULL);
 
-    /* Populate unit combo box and select default options. */
     SendMessageW(window->power_unit_combo, CB_ADDSTRING, 0, (LPARAM)L"Seconds");
     SendMessageW(window->power_unit_combo, CB_ADDSTRING, 0, (LPARAM)L"Minutes");
     SendMessageW(window->power_unit_combo, CB_ADDSTRING, 0, (LPARAM)L"Hours");
@@ -1031,85 +1193,457 @@ static void mpm_window_create_power_controls(HWND hwnd, MpmWindow *window) {
     mpm_window_apply_font(window->power_status_label, font);
 
     GetClientRect(hwnd, &client);
-    mpm_window_layout_power_controls(window, client.right, client.bottom);
+    mpm_window_layout_power_controls(window, client.right);
 }
 
-static void mpm_window_create_storage_controls(HWND hwnd, MpmWindow *window) {
+/* -------------------------------------------------------------------------- */
+/* Safe Cleaner helpers                                                       */
+/* -------------------------------------------------------------------------- */
+
+static uint32_t mpm_window_get_cleaner_categories(const MpmWindow *window) {
+    uint32_t cats = 0;
+
+    if (SendMessageW(window->cleaner_user_temp_check, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+        cats |= MPM_CLEAN_USER_TEMP;
+    }
+    if (SendMessageW(window->cleaner_win_temp_check, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+        cats |= MPM_CLEAN_WIN_TEMP;
+    }
+    if (SendMessageW(window->cleaner_recycle_check, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+        cats |= MPM_CLEAN_RECYCLE_BIN;
+    }
+    return cats;
+}
+
+static void mpm_window_set_cleaner_buttons(MpmWindow *window, int running) {
+    int has_plan = (window->cleaner_plan.scanned_categories != 0 &&
+                    (window->cleaner_plan.count > 0 ||
+                     (window->cleaner_plan.recycle_bin_queried &&
+                      window->cleaner_plan.preview_summary.recycle_bin_items > 0)));
+
+    EnableWindow(window->cleaner_user_temp_check, !running);
+    EnableWindow(window->cleaner_win_temp_check, !running);
+    EnableWindow(window->cleaner_recycle_check, !running);
+    EnableWindow(window->cleaner_scan_button, !running);
+    EnableWindow(window->cleaner_clean_button, !running && has_plan);
+    EnableWindow(window->cleaner_cancel_button, running);
+}
+
+static void mpm_window_invalidate_cleaner_plan(MpmWindow *window) {
+    if (window->cleaner_running) {
+        return;
+    }
+
+    mpm_cleaner_plan_free(&window->cleaner_plan);
+    mpm_window_set_cleaner_buttons(window, 0);
+    SetWindowTextW(window->cleaner_status_label,
+                   L"Selection changed. Click Scan to preview before cleaning.");
+    SetWindowTextW(window->cleaner_report_edit, L"");
+}
+
+static int mpm_cleaner_should_cancel(void *user_data) {
+    MpmWindow *window = (MpmWindow *)user_data;
+    return InterlockedCompareExchange(&window->cleaner_cancel_flag, 0, 0) != 0;
+}
+
+static void mpm_cleaner_progress_cb(const MpmCleanupSummary *partial,
+                                    void *user_data) {
+    MpmWindow *window = (MpmWindow *)user_data;
+
+    if (window == NULL || partial == NULL || !window->cleaner_cs_ready) {
+        return;
+    }
+
+    EnterCriticalSection(&window->cleaner_cs);
+    window->cleaner_shared_summary = *partial;
+    LeaveCriticalSection(&window->cleaner_cs);
+
+    PostMessageW(window->handle, MPM_WM_CLEANER_PROGRESS, 0, 0);
+}
+
+static DWORD WINAPI mpm_cleaner_thread_proc(LPVOID param) {
+    MpmWindow *window = (MpmWindow *)param;
+    MpmStatus status;
+
+    if (window->cleaner_mode_execute) {
+        MpmCleanupSummary report;
+        memset(&report, 0, sizeof(report));
+        status = mpm_cleaner_execute_plan(&window->cleaner_plan,
+                                          window->cleaner_requested_cats,
+                                          1,
+                                          mpm_cleaner_should_cancel,
+                                          mpm_cleaner_progress_cb,
+                                          window,
+                                          &report);
+        EnterCriticalSection(&window->cleaner_cs);
+        window->cleaner_shared_summary = report;
+        window->cleaner_final_status = status;
+        LeaveCriticalSection(&window->cleaner_cs);
+    } else {
+        MpmCleanupPlan new_plan;
+        memset(&new_plan, 0, sizeof(new_plan));
+        status = mpm_cleaner_scan(window->cleaner_requested_cats,
+                                  mpm_cleaner_should_cancel,
+                                  mpm_cleaner_progress_cb,
+                                  window,
+                                  &new_plan);
+        EnterCriticalSection(&window->cleaner_cs);
+        mpm_cleaner_plan_free(&window->cleaner_pending_plan);
+        window->cleaner_pending_plan = new_plan;
+        window->cleaner_shared_summary = new_plan.preview_summary;
+        window->cleaner_final_status = status;
+        LeaveCriticalSection(&window->cleaner_cs);
+    }
+
+    PostMessageW(window->handle, MPM_WM_CLEANER_DONE, 0, 0);
+    return 0;
+}
+
+static void mpm_window_start_cleaner_scan(MpmWindow *window) {
+    uint32_t cats;
+
+    if (window->cleaner_running || !window->cleaner_cs_ready) {
+        return;
+    }
+
+    cats = mpm_window_get_cleaner_categories(window);
+    if (cats == 0) {
+        SetWindowTextW(window->cleaner_status_label,
+                       L"Select at least one cleanup category first.");
+        return;
+    }
+
+    mpm_cleaner_plan_free(&window->cleaner_plan);
+    window->cleaner_mode_execute = 0;
+    window->cleaner_requested_cats = cats;
+    InterlockedExchange(&window->cleaner_cancel_flag, 0);
+
+    EnterCriticalSection(&window->cleaner_cs);
+    memset(&window->cleaner_shared_summary, 0, sizeof(window->cleaner_shared_summary));
+    window->cleaner_final_status = MPM_OK;
+    LeaveCriticalSection(&window->cleaner_cs);
+
+    window->cleaner_running = 1;
+    mpm_window_set_cleaner_buttons(window, 1);
+    SetWindowTextW(window->cleaner_status_label, L"Scanning selected categories (read-only)...");
+    SetWindowTextW(window->cleaner_report_edit, L"");
+
+    window->cleaner_thread = CreateThread(NULL, 0, mpm_cleaner_thread_proc, window, 0, NULL);
+    if (window->cleaner_thread == NULL) {
+        window->cleaner_running = 0;
+        mpm_window_set_cleaner_buttons(window, 0);
+        SetWindowTextW(window->cleaner_status_label, L"Failed to start cleaner scan thread.");
+    }
+}
+
+static void mpm_window_start_cleaner_execute(MpmWindow *window) {
+    uint32_t approved;
+    wchar_t est_str[32];
+    wchar_t confirm_msg[768];
+    const MpmCleanupSummary *s;
+
+    if (window->cleaner_running || !window->cleaner_cs_ready) {
+        return;
+    }
+
+    approved = mpm_window_get_cleaner_categories(window) &
+               window->cleaner_plan.scanned_categories;
+    if (approved == 0) {
+        SetWindowTextW(window->cleaner_status_label,
+                       L"No previewed categories selected. Click Scan first.");
+        return;
+    }
+
+    s = &window->cleaner_plan.preview_summary;
+    mpm_storage_format_size(s->total_bytes, est_str, sizeof(est_str) / sizeof(est_str[0]));
+
+    swprintf(confirm_msg,
+             sizeof(confirm_msg) / sizeof(confirm_msg[0]),
+             L"Delete ONLY the previewed safe items?\r\n\r\n"
+             L"Candidate files: %llu   |   Candidate folders: %llu\r\n"
+             L"Estimated reclaimable space: %ls\r\n",
+             (unsigned long long)s->file_count,
+             (unsigned long long)s->folder_count,
+             est_str);
+
+    if ((approved & MPM_CLEAN_RECYCLE_BIN) != 0) {
+        wchar_t rb_warn[256];
+        swprintf(rb_warn,
+                 sizeof(rb_warn) / sizeof(rb_warn[0]),
+                 L"\r\nWARNING: Recycle Bin (%llu items) WILL BE EMPTIED.\r\n"
+                 L"Emptied Recycle Bin items may NOT be recoverable!\r\n",
+                 (unsigned long long)s->recycle_bin_items);
+        append_wstr(confirm_msg, sizeof(confirm_msg) / sizeof(confirm_msg[0]), rb_warn);
+    }
+
+    append_wstr(confirm_msg,
+                sizeof(confirm_msg) / sizeof(confirm_msg[0]),
+                L"\r\nLocked, changed, or protected items will be skipped safely.");
+
+    if (MessageBoxW(window->handle,
+                    confirm_msg,
+                    MPM_APP_NAME,
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+        SetWindowTextW(window->cleaner_status_label, L"Cleanup cancelled by user.");
+        return;
+    }
+
+    window->cleaner_mode_execute = 1;
+    window->cleaner_requested_cats = approved;
+    InterlockedExchange(&window->cleaner_cancel_flag, 0);
+
+    EnterCriticalSection(&window->cleaner_cs);
+    memset(&window->cleaner_shared_summary, 0, sizeof(window->cleaner_shared_summary));
+    window->cleaner_final_status = MPM_OK;
+    LeaveCriticalSection(&window->cleaner_cs);
+
+    window->cleaner_running = 1;
+    mpm_window_set_cleaner_buttons(window, 1);
+    SetWindowTextW(window->cleaner_status_label, L"Cleaning approved items...");
+
+    window->cleaner_thread = CreateThread(NULL, 0, mpm_cleaner_thread_proc, window, 0, NULL);
+    if (window->cleaner_thread == NULL) {
+        window->cleaner_running = 0;
+        mpm_window_set_cleaner_buttons(window, 0);
+        SetWindowTextW(window->cleaner_status_label, L"Failed to start cleanup worker thread.");
+    }
+}
+
+static void mpm_window_cancel_cleaner(MpmWindow *window) {
+    if (!window->cleaner_running) {
+        return;
+    }
+    InterlockedExchange(&window->cleaner_cancel_flag, 1);
+    EnableWindow(window->cleaner_cancel_button, FALSE);
+    SetWindowTextW(window->cleaner_status_label, L"Cancelling...");
+}
+
+static void mpm_window_format_cleaner_preview(const MpmCleanupPlan *plan,
+                                              wchar_t *buf,
+                                              size_t buf_cap) {
+    const MpmCleanupSummary *s = &plan->preview_summary;
+    wchar_t total_str[32];
+    wchar_t line[512];
+
+    buf[0] = L'\0';
+    mpm_storage_format_size(s->total_bytes, total_str, sizeof(total_str) / sizeof(total_str[0]));
+
+    swprintf(line,
+             sizeof(line) / sizeof(line[0]),
+             L"Preview Summary (No files have been deleted yet)\r\n"
+             L"----------------------------------------------------------------------\r\n"
+             L"Estimated Reclaimable Space: %ls (%llu bytes)\r\n"
+             L"Candidate Files: %llu   |   Candidate Folders: %llu   |   Skipped/Protected: %llu\r\n\r\n",
+             total_str,
+             (unsigned long long)s->total_bytes,
+             (unsigned long long)s->file_count,
+             (unsigned long long)s->folder_count,
+             (unsigned long long)s->skipped_count);
+    append_wstr(buf, buf_cap, line);
+
+    if ((plan->scanned_categories & MPM_CLEAN_USER_TEMP) != 0) {
+        wchar_t sz[32];
+        mpm_storage_format_size(s->user_temp_bytes, sz, sizeof(sz) / sizeof(sz[0]));
+        swprintf(line, sizeof(line) / sizeof(line[0]),
+                 L"• Current User TEMP (%ls):  %llu files  (%ls)\r\n",
+                 plan->user_temp_root[0] ? plan->user_temp_root : L"Unavailable",
+                 (unsigned long long)s->user_temp_files,
+                 sz);
+        append_wstr(buf, buf_cap, line);
+    }
+
+    if ((plan->scanned_categories & MPM_CLEAN_WIN_TEMP) != 0) {
+        wchar_t sz[32];
+        mpm_storage_format_size(s->win_temp_bytes, sz, sizeof(sz) / sizeof(sz[0]));
+        swprintf(line, sizeof(line) / sizeof(line[0]),
+                 L"• Windows Temp (%ls):  %llu files  (%ls)\r\n",
+                 plan->win_temp_root[0] ? plan->win_temp_root : L"Unavailable",
+                 (unsigned long long)s->win_temp_files,
+                 sz);
+        append_wstr(buf, buf_cap, line);
+    }
+
+    if ((plan->scanned_categories & MPM_CLEAN_RECYCLE_BIN) != 0) {
+        if (s->recycle_bin_available) {
+            wchar_t sz[32];
+            mpm_storage_format_size(s->recycle_bin_bytes, sz, sizeof(sz) / sizeof(sz[0]));
+            swprintf(line, sizeof(line) / sizeof(line[0]),
+                     L"• Recycle Bin:  %llu items  (%ls)  [WARNING: may not be recoverable!]\r\n",
+                     (unsigned long long)s->recycle_bin_items,
+                     sz);
+        } else {
+            swprintf(line, sizeof(line) / sizeof(line[0]),
+                     L"• Recycle Bin:  Unavailable\r\n");
+        }
+        append_wstr(buf, buf_cap, line);
+    }
+
+    if (s->was_truncated) {
+        append_wstr(buf, buf_cap,
+                    L"\r\nNote: Candidate list capped at 100,000 items for memory safety.\r\n");
+    }
+
+    append_wstr(buf, buf_cap,
+                L"\r\nClick 'Clean Selected...' to review and confirm deletion.");
+}
+
+static void mpm_window_format_cleaner_report(const MpmCleanupSummary *report,
+                                             wchar_t *buf,
+                                             size_t buf_cap) {
+    wchar_t reclaimed_str[32];
+
+    mpm_storage_format_size(report->reclaimed_bytes,
+                            reclaimed_str,
+                            sizeof(reclaimed_str) / sizeof(reclaimed_str[0]));
+
+    swprintf(buf,
+             buf_cap,
+             L"Cleanup Report\r\n"
+             L"----------------------------------------------------------------------\r\n"
+             L"Actual Reclaimed Space: %ls (%llu bytes)\r\n"
+             L"Deleted Files: %llu\r\n"
+             L"Deleted Empty Folders: %llu\r\n"
+             L"Failed Items: %llu\r\n"
+             L"Skipped / Locked / Changed Items: %llu\r\n"
+             L"Recycle Bin Emptied: %ls\r\n\r\n"
+             L"Summary logged locally to %%LOCALAPPDATA%%\\MyPCManager\\activity.log\r\n"
+             L"(No personal filenames or file contents were recorded.)",
+             reclaimed_str,
+             (unsigned long long)report->reclaimed_bytes,
+             (unsigned long long)report->deleted_files,
+             (unsigned long long)report->deleted_folders,
+             (unsigned long long)report->failed_count,
+             (unsigned long long)report->skipped_count,
+             report->recycle_bin_emptied ? L"Yes" : L"No");
+}
+
+static void mpm_window_layout_cleaner_controls(MpmWindow *window,
+                                               int client_width,
+                                               int client_height) {
+    int pad = MPM_WINDOW_PADDING_PX;
+    int inner_w = client_width - (pad * 2);
+    int y = mpm_panel_top_y();
+    int btn_h = 26;
+    int report_h;
+
+    if (inner_w < 300) {
+        inner_w = 300;
+    }
+
+    MoveWindow(window->cleaner_heading, pad, y, inner_w, 20, TRUE);
+    y += 26;
+
+    MoveWindow(window->cleaner_user_temp_check, pad, y, inner_w, 22, TRUE);
+    y += 24;
+    MoveWindow(window->cleaner_win_temp_check, pad, y, inner_w, 22, TRUE);
+    y += 24;
+    MoveWindow(window->cleaner_recycle_check, pad, y, inner_w, 22, TRUE);
+    y += 30;
+
+    MoveWindow(window->cleaner_scan_button, pad, y, 96, btn_h, TRUE);
+    MoveWindow(window->cleaner_clean_button, pad + 104, y, 132, btn_h, TRUE);
+    MoveWindow(window->cleaner_cancel_button, pad + 244, y, 88, btn_h, TRUE);
+    y += btn_h + 10;
+
+    MoveWindow(window->cleaner_status_label, pad, y, inner_w, 20, TRUE);
+    y += 24;
+
+    report_h = client_height - y - pad;
+    if (report_h < 80) {
+        report_h = 80;
+    }
+    MoveWindow(window->cleaner_report_edit, pad, y, inner_w, report_h, TRUE);
+}
+
+static void mpm_window_create_cleaner_controls(HWND hwnd, MpmWindow *window) {
     HGDIOBJ font = GetStockObject(DEFAULT_GUI_FONT);
     RECT client;
 
-    window->storage_heading = CreateWindowExW(
+    window->cleaner_heading = CreateWindowExW(
         0, L"STATIC",
-        L"Storage Scanner (Read-Only)  —  Available Drives & Folder Analysis",
+        L"Safe Cleaner  —  Scan First, Preview, Then Delete Approved Items Only",
         WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
         0, 0, 0, 0,
         hwnd, NULL, window->instance, NULL);
 
-    window->drives_edit = CreateWindowExW(
+    window->cleaner_user_temp_check = CreateWindowExW(
+        0, L"BUTTON",
+        L"Current user's temporary files (%TEMP%)",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_CLEANER_USER_TEMP, window->instance, NULL);
+
+    window->cleaner_win_temp_check = CreateWindowExW(
+        0, L"BUTTON",
+        L"Windows temporary files (accessible items only; no permission bypass)",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_CLEANER_WIN_TEMP, window->instance, NULL);
+
+    window->cleaner_recycle_check = CreateWindowExW(
+        0, L"BUTTON",
+        L"Recycle Bin (optional — emptied items may NOT be recoverable)",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_CLEANER_RECYCLE, window->instance, NULL);
+
+    window->cleaner_scan_button = CreateWindowExW(
+        0, L"BUTTON", L"Scan",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_CLEANER_SCAN, window->instance, NULL);
+
+    window->cleaner_clean_button = CreateWindowExW(
+        0, L"BUTTON", L"Clean Selected...",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_CLEANER_CLEAN, window->instance, NULL);
+
+    window->cleaner_cancel_button = CreateWindowExW(
+        0, L"BUTTON", L"Cancel",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_CLEANER_CANCEL, window->instance, NULL);
+
+    window->cleaner_status_label = CreateWindowExW(
+        0, L"STATIC", L"Ready — select categories and click Scan to preview.",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->cleaner_report_edit = CreateWindowExW(
         WS_EX_CLIENTEDGE, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
         0, 0, 0, 0,
         hwnd, NULL, window->instance, NULL);
 
-    window->folder_edit = CreateWindowExW(
-        WS_EX_CLIENTEDGE, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | ES_READONLY | ES_AUTOHSCROLL,
-        0, 0, 0, 0,
-        hwnd, NULL, window->instance, NULL);
+    /* Default: safe temp folders ON, Recycle Bin OFF. */
+    SendMessageW(window->cleaner_user_temp_check, BM_SETCHECK, BST_CHECKED, 0);
+    SendMessageW(window->cleaner_win_temp_check, BM_SETCHECK, BST_CHECKED, 0);
+    SendMessageW(window->cleaner_recycle_check, BM_SETCHECK, BST_UNCHECKED, 0);
 
-    window->browse_button = CreateWindowExW(
-        0, L"BUTTON", L"Browse...",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-        0, 0, 0, 0,
-        hwnd, (HMENU)(INT_PTR)MPM_ID_STORAGE_BROWSE, window->instance, NULL);
-
-    window->scan_button = CreateWindowExW(
-        0, L"BUTTON", L"Scan",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-        0, 0, 0, 0,
-        hwnd, (HMENU)(INT_PTR)MPM_ID_STORAGE_SCAN, window->instance, NULL);
-
-    window->cancel_button = CreateWindowExW(
-        0, L"BUTTON", L"Cancel",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED,
-        0, 0, 0, 0,
-        hwnd, (HMENU)(INT_PTR)MPM_ID_STORAGE_CANCEL, window->instance, NULL);
-
-    window->status_label = CreateWindowExW(
-        0, L"STATIC", L"Ready — select a folder to scan.",
-        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
-        0, 0, 0, 0,
-        hwnd, NULL, window->instance, NULL);
-
-    window->results_edit = CreateWindowExW(
-        WS_EX_CLIENTEDGE, L"EDIT", L"",
-        WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL |
-            ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
-        0, 0, 0, 0,
-        hwnd, NULL, window->instance, NULL);
-
-    mpm_window_apply_font(window->storage_heading, font);
-    mpm_window_apply_font(window->drives_edit, font);
-    mpm_window_apply_font(window->folder_edit, font);
-    mpm_window_apply_font(window->browse_button, font);
-    mpm_window_apply_font(window->scan_button, font);
-    mpm_window_apply_font(window->cancel_button, font);
-    mpm_window_apply_font(window->status_label, font);
-    mpm_window_apply_font(window->results_edit, font);
+    mpm_window_apply_font(window->cleaner_heading, font);
+    mpm_window_apply_font(window->cleaner_user_temp_check, font);
+    mpm_window_apply_font(window->cleaner_win_temp_check, font);
+    mpm_window_apply_font(window->cleaner_recycle_check, font);
+    mpm_window_apply_font(window->cleaner_scan_button, font);
+    mpm_window_apply_font(window->cleaner_clean_button, font);
+    mpm_window_apply_font(window->cleaner_cancel_button, font);
+    mpm_window_apply_font(window->cleaner_status_label, font);
+    mpm_window_apply_font(window->cleaner_report_edit, font);
 
     GetClientRect(hwnd, &client);
-    mpm_window_layout_storage_controls(window, client.right, client.bottom);
-    mpm_window_populate_drives(window);
+    mpm_window_layout_cleaner_controls(window, client.right, client.bottom);
 }
 
-static void mpm_window_stop_scan_thread(MpmWindow *window) {
-    if (window->scan_thread != NULL) {
-        InterlockedExchange(&window->scan_cancel_flag, 1);
-        WaitForSingleObject(window->scan_thread, INFINITE);
-        CloseHandle(window->scan_thread);
-        window->scan_thread = NULL;
+static void mpm_window_stop_cleaner_thread(MpmWindow *window) {
+    if (window->cleaner_thread != NULL) {
+        InterlockedExchange(&window->cleaner_cancel_flag, 1);
+        WaitForSingleObject(window->cleaner_thread, INFINITE);
+        CloseHandle(window->cleaner_thread);
+        window->cleaner_thread = NULL;
     }
-    window->scan_running = 0;
+    window->cleaner_running = 0;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1139,6 +1673,8 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
             if (window != NULL) {
                 InitializeCriticalSection(&window->scan_cs);
                 window->scan_cs_ready = 1;
+                InitializeCriticalSection(&window->cleaner_cs);
+                window->cleaner_cs_ready = 1;
 
                 mpm_monitor_init_cpu_sampler(&window->cpu_sampler);
                 mpm_window_refresh_metrics(window);
@@ -1149,8 +1685,12 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     window->timer_active = 1;
                 }
 
+                window->active_view = MPM_VIEW_STORAGE;
+                mpm_window_create_tabs(hwnd, window);
                 mpm_window_create_storage_controls(hwnd, window);
                 mpm_window_create_power_controls(hwnd, window);
+                mpm_window_create_cleaner_controls(hwnd, window);
+                mpm_window_update_view_visibility(window);
             }
             return 0;
 
@@ -1158,14 +1698,28 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
             if (window != NULL) {
                 int cw = (int)LOWORD(lparam);
                 int ch = (int)HIWORD(lparam);
+                mpm_window_layout_tabs(window);
                 mpm_window_layout_storage_controls(window, cw, ch);
-                mpm_window_layout_power_controls(window, cw, ch);
+                mpm_window_layout_power_controls(window, cw);
+                mpm_window_layout_cleaner_controls(window, cw, ch);
             }
             return 0;
 
         case WM_COMMAND:
             if (window != NULL && HIWORD(wparam) == BN_CLICKED) {
                 switch (LOWORD(wparam)) {
+                    case MPM_ID_TAB_STORAGE:
+                        window->active_view = MPM_VIEW_STORAGE;
+                        mpm_window_update_view_visibility(window);
+                        return 0;
+                    case MPM_ID_TAB_POWER:
+                        window->active_view = MPM_VIEW_POWER;
+                        mpm_window_update_view_visibility(window);
+                        return 0;
+                    case MPM_ID_TAB_CLEANER:
+                        window->active_view = MPM_VIEW_CLEANER;
+                        mpm_window_update_view_visibility(window);
+                        return 0;
                     case MPM_ID_STORAGE_BROWSE:
                         mpm_window_pick_folder(window);
                         return 0;
@@ -1187,6 +1741,20 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     case MPM_ID_POWER_RESTART_NOW:
                         mpm_window_handle_power_immediate(window, 1);
                         return 0;
+                    case MPM_ID_CLEANER_USER_TEMP:
+                    case MPM_ID_CLEANER_WIN_TEMP:
+                    case MPM_ID_CLEANER_RECYCLE:
+                        mpm_window_invalidate_cleaner_plan(window);
+                        return 0;
+                    case MPM_ID_CLEANER_SCAN:
+                        mpm_window_start_cleaner_scan(window);
+                        return 0;
+                    case MPM_ID_CLEANER_CLEAN:
+                        mpm_window_start_cleaner_execute(window);
+                        return 0;
+                    case MPM_ID_CLEANER_CANCEL:
+                        mpm_window_cancel_cleaner(window);
+                        return 0;
                     default:
                         break;
                 }
@@ -1204,31 +1772,6 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     mpm_window_update_power_countdown(window);
                 }
             }
-            return 0;
-
-        case WM_CLOSE:
-            if (window != NULL && window->power_schedule.is_active) {
-                const wchar_t *action_name =
-                    (window->power_schedule.action == MPM_POWER_ACTION_RESTART)
-                        ? L"restart"
-                        : L"shutdown";
-                wchar_t msg[320];
-                swprintf(msg,
-                         sizeof(msg) / sizeof(msg[0]),
-                         L"A Windows %ls is currently scheduled.\r\n\r\n"
-                         L"Closing My PC Manager will NOT cancel it — Windows will "
-                         L"still execute the scheduled %ls.\r\n\r\n"
-                         L"Close My PC Manager anyway?",
-                         action_name,
-                         action_name);
-                if (MessageBoxW(hwnd,
-                                msg,
-                                MPM_APP_NAME,
-                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
-                    return 0;
-                }
-            }
-            DestroyWindow(hwnd);
             return 0;
 
         case MPM_WM_SCAN_PROGRESS:
@@ -1293,6 +1836,96 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
             }
             return 0;
 
+        case MPM_WM_CLEANER_PROGRESS:
+            if (window != NULL && window->cleaner_running && window->cleaner_cs_ready) {
+                MpmCleanupSummary partial;
+                wchar_t size_str[32];
+                wchar_t status_text[256];
+
+                EnterCriticalSection(&window->cleaner_cs);
+                partial = window->cleaner_shared_summary;
+                LeaveCriticalSection(&window->cleaner_cs);
+
+                if (window->cleaner_mode_execute) {
+                    mpm_storage_format_size(partial.reclaimed_bytes,
+                                            size_str,
+                                            sizeof(size_str) / sizeof(size_str[0]));
+                    swprintf(status_text,
+                             sizeof(status_text) / sizeof(status_text[0]),
+                             L"Cleaning... %llu deleted, %llu failed, %llu skipped (%ls reclaimed)",
+                             (unsigned long long)partial.deleted_files,
+                             (unsigned long long)partial.failed_count,
+                             (unsigned long long)partial.skipped_count,
+                             size_str);
+                } else {
+                    mpm_storage_format_size(partial.total_bytes,
+                                            size_str,
+                                            sizeof(size_str) / sizeof(size_str[0]));
+                    swprintf(status_text,
+                             sizeof(status_text) / sizeof(status_text[0]),
+                             L"Scanning... %llu files, %llu folders (%ls est., %llu skipped)",
+                             (unsigned long long)partial.file_count,
+                             (unsigned long long)partial.folder_count,
+                             size_str,
+                             (unsigned long long)partial.skipped_count);
+                }
+                SetWindowTextW(window->cleaner_status_label, status_text);
+            }
+            return 0;
+
+        case MPM_WM_CLEANER_DONE:
+            if (window != NULL && window->cleaner_cs_ready) {
+                MpmCleanupSummary summary;
+                MpmStatus final_status;
+                wchar_t report_buf[4096];
+
+                mpm_window_stop_cleaner_thread(window);
+
+                EnterCriticalSection(&window->cleaner_cs);
+                summary = window->cleaner_shared_summary;
+                final_status = window->cleaner_final_status;
+                if (!window->cleaner_mode_execute) {
+                    mpm_cleaner_plan_free(&window->cleaner_plan);
+                    window->cleaner_plan = window->cleaner_pending_plan;
+                    memset(&window->cleaner_pending_plan,
+                           0,
+                           sizeof(window->cleaner_pending_plan));
+                }
+                LeaveCriticalSection(&window->cleaner_cs);
+
+                if (window->cleaner_mode_execute) {
+                    mpm_cleaner_plan_free(&window->cleaner_plan);
+                    mpm_window_format_cleaner_report(&summary,
+                                                     report_buf,
+                                                     sizeof(report_buf) / sizeof(report_buf[0]));
+                    SetWindowTextW(window->cleaner_report_edit, report_buf);
+                    SetWindowTextW(window->cleaner_status_label,
+                                   (final_status == MPM_ERR_CANCELLED)
+                                       ? L"Cleanup cancelled (partial report below)."
+                                       : L"Cleanup finished.");
+                } else if (final_status == MPM_ERR_CANCELLED) {
+                    mpm_cleaner_plan_free(&window->cleaner_plan);
+                    SetWindowTextW(window->cleaner_status_label,
+                                   L"Preview scan cancelled.");
+                    SetWindowTextW(window->cleaner_report_edit,
+                                   L"Scan cancelled before completion. No files were deleted.");
+                } else if (final_status != MPM_OK) {
+                    mpm_cleaner_plan_free(&window->cleaner_plan);
+                    SetWindowTextW(window->cleaner_status_label,
+                                   L"Preview scan failed.");
+                } else {
+                    mpm_window_format_cleaner_preview(&window->cleaner_plan,
+                                                      report_buf,
+                                                      sizeof(report_buf) / sizeof(report_buf[0]));
+                    SetWindowTextW(window->cleaner_report_edit, report_buf);
+                    SetWindowTextW(window->cleaner_status_label,
+                                   L"Preview complete. No files were deleted.");
+                }
+
+                mpm_window_set_cleaner_buttons(window, 0);
+            }
+            return 0;
+
         case WM_CTLCOLORSTATIC:
             if (window != NULL) {
                 HWND ctrl = (HWND)lparam;
@@ -1304,7 +1937,12 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     ctrl == window->power_immediate_label ||
                     ctrl == window->power_status_label ||
                     ctrl == window->power_shutdown_radio ||
-                    ctrl == window->power_restart_radio) {
+                    ctrl == window->power_restart_radio ||
+                    ctrl == window->cleaner_heading ||
+                    ctrl == window->cleaner_user_temp_check ||
+                    ctrl == window->cleaner_win_temp_check ||
+                    ctrl == window->cleaner_recycle_check ||
+                    ctrl == window->cleaner_status_label) {
                     HDC hdc_static = (HDC)wparam;
                     SetBkMode(hdc_static, TRANSPARENT);
                     SetTextColor(hdc_static, GetSysColor(COLOR_WINDOWTEXT));
@@ -1312,6 +1950,31 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 }
             }
             break;
+
+        case WM_CLOSE:
+            if (window != NULL && window->power_schedule.is_active) {
+                const wchar_t *action_name =
+                    (window->power_schedule.action == MPM_POWER_ACTION_RESTART)
+                        ? L"restart"
+                        : L"shutdown";
+                wchar_t msg[320];
+                swprintf(msg,
+                         sizeof(msg) / sizeof(msg[0]),
+                         L"A Windows %ls is currently scheduled.\r\n\r\n"
+                         L"Closing My PC Manager will NOT cancel it — Windows will "
+                         L"still execute the scheduled %ls.\r\n\r\n"
+                         L"Close My PC Manager anyway?",
+                         action_name,
+                         action_name);
+                if (MessageBoxW(hwnd,
+                                msg,
+                                MPM_APP_NAME,
+                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                    return 0;
+                }
+            }
+            DestroyWindow(hwnd);
+            return 0;
 
         case WM_PAINT:
             mpm_window_paint(hwnd, window);
@@ -1324,9 +1987,16 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     window->timer_active = 0;
                 }
                 mpm_window_stop_scan_thread(window);
+                mpm_window_stop_cleaner_thread(window);
+                mpm_cleaner_plan_free(&window->cleaner_plan);
+                mpm_cleaner_plan_free(&window->cleaner_pending_plan);
                 if (window->scan_cs_ready) {
                     DeleteCriticalSection(&window->scan_cs);
                     window->scan_cs_ready = 0;
+                }
+                if (window->cleaner_cs_ready) {
+                    DeleteCriticalSection(&window->cleaner_cs);
+                    window->cleaner_cs_ready = 0;
                 }
                 window->handle = NULL;
             }
@@ -1393,8 +2063,6 @@ MpmStatus mpm_window_create(MpmWindow *window,
     }
 
     window->handle = hwnd;
-
-    /* TODO: Add navigation/tabs for future maintenance modules. */
     return MPM_OK;
 }
 

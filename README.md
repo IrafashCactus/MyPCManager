@@ -2,7 +2,7 @@
 
 A lightweight Windows desktop utility with a **C11 system layer** and a **C++17 Dear ImGui interface**.
 
-> **Status:** The Dear ImGui dashboard is implemented. Overview monitoring, battery status, and logical volume capacity are connected. Other module pages remain explicitly unavailable in this dashboard until their controls are integrated.
+> **Status:** All nine dashboard pages are implemented and connected to native C modules. Runtime behavior still requires Windows 10/11 verification; cross-compilation does not prove real desktop or system-operation behavior.
 
 ## Objectives
 
@@ -108,12 +108,17 @@ and dashboard branding, so the app does not need loose image files at runtime.
 
 ## Dashboard status
 
-- **Overview and System Monitor:** Real CPU, physical memory and Windows system-drive metrics from the existing C monitor module; fixed 60-sample CPU/memory history with labeled live charts.
-- **Battery:** Charge, AC/charging state and capacity health when Windows/device firmware reports it. Queried every 15 seconds.
-- **Storage Scanner:** Real logical volume labels and capacity/free space from the C storage module.
-- **Other pages:** Navigation is present, with clear status text for features that are not yet integrated into this GUI. The existing C modules remain in the project.
+- **Overview:** Live CPU, physical memory, system-drive usage and battery summary.
+- **System Monitor:** 60-sample CPU/memory history and system-drive details.
+- **Storage Scanner:** Logical volume refresh plus worker-backed read-only folder scanning and cancellation.
+- **Power Management:** Confirmed shutdown/restart scheduling and cancellation through native Windows APIs.
+- **Safe Cleaner:** Worker-backed preview and explicit-confirmation cleanup for allow-listed temp locations and the Recycle Bin.
+- **Network Tools:** Adapter inspection, IPv4 connectivity testing, DNS resolution, and confirmed DNS-cache flush.
+- **Battery:** Dedicated charge, AC, charging, and capacity-health view.
+- **Windows Maintenance:** Read-only process, startup-app, and Windows Update service queries.
+- **Settings:** Monitoring interval and bounded local activity-log initialization.
 
-Network throughput is shown as unavailable because no throughput sampling API is exposed by the current modules. Battery capacity health is unavailable on devices that do not expose design and full-charge capacity through Windows.
+Network throughput is intentionally unavailable because no throughput API is exposed by the current module. Battery capacity health is unavailable on devices that do not report design/full-charge capacity through Windows.
 
 ## License
 

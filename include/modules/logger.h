@@ -26,7 +26,7 @@ typedef enum MpmLogLevel {
 /**
  * @brief Initializes the activity logger using a runtime-resolved log path.
  *
- * @return MPM_OK on success, or MPM_ERR_NOT_IMPLEMENTED until implemented.
+ * @return MPM_OK on success, or an I/O/status error.
  */
 MpmStatus mpm_logger_init(void);
 
@@ -36,7 +36,7 @@ MpmStatus mpm_logger_init(void);
  * @param level Severity level of the entry.
  * @param module Short module name originating the message.
  * @param message Wide-string message without sensitive user data.
- * @return MPM_OK on success, or MPM_ERR_NOT_IMPLEMENTED until implemented.
+ * @return MPM_OK on success, or an I/O/system/status error.
  */
 MpmStatus mpm_logger_write(MpmLogLevel level,
                            const char *module,

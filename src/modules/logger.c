@@ -12,6 +12,8 @@
 
 #define MPM_LOG_MAX_BYTES (1024u * 1024u) /* 1 MiB rotation threshold */
 
+static SRWLOCK log_lock = SRWLOCK_INIT;
+
 static const char *log_level_to_tag(MpmLogLevel level) {
     switch (level) {
         case MPM_LOG_INFO:    return "INFO";
@@ -103,15 +105,19 @@ MpmStatus mpm_logger_write(MpmLogLevel level,
         return MPM_ERR_INVALID_ARG;
     }
 
+    AcquireSRWLockExclusive(&log_lock);
+
     if (!resolve_log_path(dir_path,
                           sizeof(dir_path) / sizeof(dir_path[0]),
                           file_path,
                           sizeof(file_path) / sizeof(file_path[0]))) {
+        ReleaseSRWLockExclusive(&log_lock);
         return MPM_ERR_IO;
     }
 
     if (!CreateDirectoryW(dir_path, NULL) &&
         GetLastError() != ERROR_ALREADY_EXISTS) {
+        ReleaseSRWLockExclusive(&log_lock);
         return MPM_ERR_IO;
     }
 
@@ -140,6 +146,7 @@ MpmStatus mpm_logger_write(MpmLogLevel level,
                                    NULL,
                                    NULL);
     if (utf8_len <= 1) {
+        ReleaseSRWLockExclusive(&log_lock);
         return MPM_ERR_SYSTEM;
     }
 
@@ -151,6 +158,7 @@ MpmStatus mpm_logger_write(MpmLogLevel level,
                        FILE_ATTRIBUTE_NORMAL,
                        NULL);
     if (file == INVALID_HANDLE_VALUE) {
+        ReleaseSRWLockExclusive(&log_lock);
         return MPM_ERR_IO;
     }
 
@@ -158,7 +166,10 @@ MpmStatus mpm_logger_write(MpmLogLevel level,
     WriteFile(file, line_utf8, (DWORD)(utf8_len - 1), &written, NULL);
     CloseHandle(file);
 
-    return (written == (DWORD)(utf8_len - 1)) ? MPM_OK : MPM_ERR_IO;
+    MpmStatus status =
+        (written == (DWORD)(utf8_len - 1)) ? MPM_OK : MPM_ERR_IO;
+    ReleaseSRWLockExclusive(&log_lock);
+    return status;
 }
 
 void mpm_logger_shutdown(void) {

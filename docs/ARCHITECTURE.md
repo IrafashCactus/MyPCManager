@@ -46,18 +46,20 @@ cleaner allocation APIs or assume ownership of module-managed memory.
 
 Each metric checks its validity/status before showing a value. The UI does not
 invent network throughput; no throughput API is exposed by the existing modules.
-Power, cleaner, network and maintenance navigation currently identify their
-dashboard integration as pending. Existing C module APIs and safety behavior
-remain available and unchanged.
+All nine navigation pages are implemented in the ImGui host. Storage and cleaner
+work is executed in one cancelable worker; network and maintenance operations
+use separate worker threads. Each worker copies results into a mutex-protected
+snapshot before it joins or the UI consumes it.
 
 ## Threading and responsiveness
 
-Dear ImGui and Direct3D calls stay on the main UI thread. Current connected
-operations are point-in-time Windows API queries; no recursive folder scans or
-network diagnostics are launched by this dashboard. If those longer operations
-are connected later, they must use a worker and publish copied result data back
-to the UI thread. Minimized windows wait for messages instead of rendering in a
-busy loop.
+Dear ImGui and Direct3D calls stay on the main UI thread. Folder scans, cleaner
+scans/deletion, network operations and maintenance queries run in worker
+threads and publish copied snapshots to the UI under mutexes. Shutdown cancels
+file workers and joins every worker before destroying the UI, COM, D3D and
+logger resources. Network and maintenance modules do not currently accept a
+cancellation callback, so shutdown waits for bounded/native calls to finish.
+Minimized windows wait for messages instead of rendering in a busy loop.
 
 ## Build and dependencies
 

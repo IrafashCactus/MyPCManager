@@ -3,13 +3,13 @@
 | Area | Current integration state | Remaining work |
 | --- | --- | --- |
 | System monitoring | Connected on Overview and System Monitor; 1-second CPU/memory history, disk snapshot | CPU model/name not exposed by module |
-| Storage | Volume list/refresh connected | Background folder selection, progress, cancel, largest-file results |
-| Power | Module API exists, dashboard page pending | Confirmation, schedules, countdown, cancellation UI |
-| Safe Cleaner | Module API exists, dashboard page pending | Background preview/execute workflow and explicit confirmation |
-| Network | Module API exists, dashboard page pending | Adapter list, async tests/diagnostics, confirmed DNS flush |
-| Battery | Charge/power/capacity shown on Overview; sampled every 15 seconds | Dedicated page |
-| Windows Maintenance | Module API exists, dashboard page pending | Read-only process/startup/update views and refresh controls |
-| Logging | Logger API exists; dashboard integration pending | Initialize, operation summaries, lifecycle, thread-safe writes |
+| Storage | Volume list/refresh and worker-backed folder scan connected | Real Windows runtime verification |
+| Power | Integrated | Native confirmation, schedules, countdown, cancellation UI |
+| Safe Cleaner | Integrated | Background preview/execute workflow and explicit confirmation |
+| Network | Integrated | Adapter list, async tests/diagnostics, confirmed DNS flush |
+| Battery | Charge/power/capacity shown on Overview and dedicated page; sampled every 15 seconds | Real device health reporting may vary |
+| Windows Maintenance | Integrated | Read-only process/startup/update views and refresh controls |
+| Logging | Integrated | Initialize, operation summaries, lifecycle, synchronized writes |
 
 ## Safety and concurrency notes
 

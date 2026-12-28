@@ -1481,25 +1481,6 @@ void draw_settings_page(AppState &app) {
 const char *kPages[] = {"Overview", "System Monitor", "Storage Scanner", "Power Management",
                         "Safe Cleaner", "Network Tools", "Battery", "Windows Maintenance", "Settings"};
 
-void draw_placeholder(int page) {
-    const char *note = "This page is not available in this build.";
-    if (page >= 0 && page < 9) {
-        switch (page) {
-            case 3: note = "Power actions are planned for a later development stage."; break;
-            case 5: note = "Network tools are planned for a later development stage."; break;
-            case 6: note = "Detailed battery information is available on the Overview dashboard."; break;
-            case 7: note = "Windows maintenance tools are planned for a later development stage."; break;
-            case 8: note = "Application preferences are not available in this build."; break;
-            default: note = "This page is connected."; break;
-        }
-    }
-    ImGui::BeginChild("placeholder_panel", ImVec2(-1, 190), true);
-    ImGui::TextDisabled("FUTURE FEATURE");
-    ImGui::Spacing();
-    ImGui::TextWrapped("%s", note);
-    ImGui::EndChild();
-}
-
 void draw_sidebar(AppState &app) {
     ImGui::BeginChild("sidebar", ImVec2(218, 0), false);
     ImGui::Dummy(ImVec2(1, 5));
@@ -1579,7 +1560,6 @@ void draw_dashboard(AppState &app) {
     else if (app.page == 6) draw_battery_page(app);
     else if (app.page == 7) draw_maintenance_page(app);
     else if (app.page == 8) draw_settings_page(app);
-    else draw_placeholder(app.page);
     ImGui::EndChild();
     ImGui::End();
 }

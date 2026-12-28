@@ -53,6 +53,17 @@ INTEROP_DEPS     := $(INTEROP_OBJS:.o=.d)
 INTEROP_CFLAGS   := -std=c11 -Wall -Wextra -Wpedantic -O0 -MMD -MP
 INTEROP_CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -O0 -MMD -MP
 
+UNIT_DIR        := $(BUILD_DIR)/obj/unit
+UNIT_TARGET     := $(UNIT_DIR)/power_cleaner_smoke.exe
+UNIT_C_SRCS     := src/modules/power.c \
+                   src/modules/cleaner.c \
+                   src/modules/logger.c \
+                   src/platform/windows/windows_utils.c \
+                   tests/unit/power_cleaner_smoke.c
+UNIT_OBJS       := $(patsubst %.c,$(UNIT_DIR)/%.o,$(UNIT_C_SRCS))
+UNIT_DEPS       := $(UNIT_OBJS:.o=.d)
+UNIT_CFLAGS     := -std=c11 -Wall -Wextra -Wpedantic -O0 -MMD -MP
+
 IMGUI_DIR := third_party/imgui
 
 C_SRCS := src/main.c \
@@ -82,7 +93,7 @@ RESOURCE_OBJ := $(OBJ_DIR)/resources/app_res.o
 OBJS := $(C_OBJS) $(CXX_OBJS) $(RESOURCE_OBJ)
 DEPS := $(OBJS:.o=.d)
 
-.PHONY: all debug release interop-check clean help
+.PHONY: all debug release interop-check unit-check integration-check test clean help
 
 all: $(BUILD_MODE)
 
@@ -98,6 +109,23 @@ release:
 
 interop-check: $(INTEROP_TARGET)
 	@echo "Built C++/C interoperability smoke check ($(INTEROP_TARGET))"
+
+unit-check: $(UNIT_TARGET)
+	@echo "Built unit smoke test ($(UNIT_TARGET)); execution requires Windows/Wine."
+
+integration-check: interop-check unit-check
+	@echo "Built integration and interoperability checks."
+
+test: integration-check
+	@echo "Cross-compiled test suite. Windows PE execution requires Windows runtime or Wine."
+
+$(UNIT_TARGET): $(UNIT_OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(UNIT_OBJS) -o $@ -static-libgcc $(LDLIBS)
+
+$(UNIT_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(UNIT_CFLAGS) -c $< -o $@
 
 $(INTEROP_TARGET): $(INTEROP_OBJS)
 	@mkdir -p $(dir $@)
@@ -138,7 +166,10 @@ help:
 	@echo "  make debug    Build with debugging symbols (-g3 -O0 -DMPM_DEBUG)"
 	@echo "  make release  Build an optimized, stripped release executable"
 	@echo "  make interop-check  Compile/link C modules with a C++17 smoke test"
+	@echo "  make unit-check     Compile focused C unit smoke tests"
+	@echo "  make integration-check  Build interoperability and integration smoke tests"
+	@echo "  make test           Build the full cross-compiled test suite"
 	@echo "  make clean    Remove generated object files and executable"
 	@echo "  make help     Display this help message"
 
--include $(DEPS) $(INTEROP_DEPS)
+-include $(DEPS) $(INTEROP_DEPS) $(UNIT_DEPS)

@@ -13,7 +13,7 @@ My PC Manager performs maintenance operations that can affect system availabilit
 ## 2. Safe File Cleanup Principles
 
 - **Preview before delete:** `mpm_cleaner_scan()` runs read-only and builds a candidate plan and estimates before deletion.
-- **Explicit confirmation gate:** The UI requires confirmation and `mpm_cleaner_execute_plan()` requires `user_confirmed` before deleting previewed candidates. The convenience `mpm_cleaner_execute()` API is currently a stub.
+- **Explicit confirmation gate:** The UI requires confirmation and `mpm_cleaner_execute_plan()` requires `user_confirmed` before deleting previewed candidates. The convenience `mpm_cleaner_execute()` API remains a guarded legacy entry point.
 - **Allow-list only:** Only clean explicitly defined, runtime-resolved temporary locations (e.g., `GetTempPathW`). Never recursively delete broad user folders (`Documents`, `Desktop`, `Downloads`), system directories, or unknown paths.
 - **Reparse point protection:** Skip symlinks, junctions, and directory reparse points during traversal to prevent escaping the intended directory.
 - **No hardcoded paths:** Never assume `C:\` or fixed user profile paths.

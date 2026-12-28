@@ -22,6 +22,8 @@ make             # release build at build/PCManager.exe
 make debug       # debug build at build/PCManager.exe
 make release     # optimized release build at build/PCManager.exe
 make interop-check # build C modules with a C++17 caller and link the C symbols
+make unit-check   # build the focused C unit smoke executable
+make test         # build the cross-compiled test suite
 make clean
 ```
 

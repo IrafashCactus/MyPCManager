@@ -2,6 +2,7 @@
 
 CC          := x86_64-w64-mingw32-gcc
 CXX         := x86_64-w64-mingw32-g++
+WINDRES     := x86_64-w64-mingw32-windres
 TARGET_NAME := PCManager.exe
 BUILD_DIR   := build
 TARGET      := $(BUILD_DIR)/$(TARGET_NAME)
@@ -30,7 +31,7 @@ CPPFLAGS    := -Iinclude \
 CFLAGS      := -std=c11 -Wall -Wextra -Wpedantic $(MODE_CFLAGS) -MMD -MP
 CXXFLAGS    := -std=c++17 -Wall -Wextra -Wpedantic $(MODE_CFLAGS) -MMD -MP
 LDFLAGS     := -mwindows -municode $(MODE_LDFLAGS)
-LDLIBS      := -luser32 -lkernel32 -lgdi32 -ldwmapi -lshell32 -lole32 -luuid -ladvapi32 -liphlpapi -lws2_32 -ldnsapi -lsetupapi -lpsapi -ld3d11 -ldxgi -ld3dcompiler -limm32
+LDLIBS      := -luser32 -lkernel32 -lgdi32 -ldwmapi -lshell32 -lole32 -lwindowscodecs -luuid -ladvapi32 -liphlpapi -lws2_32 -ldnsapi -lsetupapi -lpsapi -ld3d11 -ldxgi -ld3dcompiler -limm32
 
 # Independent compile/link check for the public C APIs from a C++17 caller.
 INTEROP_DIR      := $(BUILD_DIR)/obj/interop
@@ -77,7 +78,8 @@ CPPFLAGS += -I$(IMGUI_DIR) -I$(IMGUI_DIR)/backends
 
 C_OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(C_SRCS))
 CXX_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(CXX_SRCS))
-OBJS := $(C_OBJS) $(CXX_OBJS)
+RESOURCE_OBJ := $(OBJ_DIR)/resources/app_res.o
+OBJS := $(C_OBJS) $(CXX_OBJS) $(RESOURCE_OBJ)
 DEPS := $(OBJS:.o=.d)
 
 .PHONY: all debug release interop-check clean help
@@ -120,6 +122,11 @@ $(OBJ_DIR)/%.o: %.c
 $(OBJ_DIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(RESOURCE_OBJ): resources/app.rc assets/shine_cactus_app.ico assets/shine_cactus_app.jpeg \
+		assets/shine_cactus_logo.jpeg assets/shine_cactus_wordmark.jpeg include/gui/resource.h
+	@mkdir -p $(dir $@)
+	$(WINDRES) -Iinclude -i $< -O coff -o $@
 
 clean:
 	rm -rf $(BUILD_DIR)/obj $(TARGET)

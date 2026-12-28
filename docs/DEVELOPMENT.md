@@ -12,6 +12,8 @@ x86_64-w64-mingw32-g++ --version
 
 The project vendors Dear ImGui v1.93.1 core and its official Win32/DX11
 backends under `third_party/imgui/`; no separate ImGui download is needed.
+The MinGW package also needs `windres`, used to embed the brand JPEGs and icon.
+Windows Imaging Component (`windowscodecs`) decodes the embedded JPEGs.
 
 ## Build
 
@@ -25,8 +27,9 @@ make clean
 
 C files compile as C11 with GCC. C++ files compile as C++17 with G++. The
 resulting objects are linked by G++; libgcc and libstdc++ are linked statically.
-Dear ImGui uses the Windows system libraries D3D11, DXGI, D3DCompiler, DWM and
-the existing Win32/module libraries. Header dependency files are generated
+Dear ImGui and brand image decoding use the Windows system libraries D3D11,
+DXGI, D3DCompiler, DWM, Windows Imaging Component, and the existing
+Win32/module libraries. Header dependency files are generated
 under separate `build/obj/debug` and `build/obj/release` trees.
 
 ## Run and runtime verification
@@ -54,6 +57,7 @@ including D3DCompiler, remain runtime requirements supplied by Windows.
 - `src/gui/imgui_host.cpp`: Win32/D3D11 host and dashboard.
 - `include/gui/imgui_host.h`: minimal C-compatible entry point.
 - `third_party/imgui/`: pinned upstream Dear ImGui core and official backends.
+- `assets/` and `resources/app.rc`: supplied Shine Cactus artwork and embedded app icon.
 - `src/app/application.c`, `src/app/window.c`: preserved legacy GUI source,
   excluded from the new executable.
 

@@ -1,0 +1,6 @@
+#include "gui/resource.h"
+
+IDI_MPM_APP_ICON ICON "assets/shine_cactus_app.ico"
+IDR_MPM_APP_IMAGE RCDATA "assets/shine_cactus_app.jpeg"
+IDR_MPM_LOGO_IMAGE RCDATA "assets/shine_cactus_logo.jpeg"
+IDR_MPM_WORDMARK_IMAGE RCDATA "assets/shine_cactus_wordmark.jpeg"

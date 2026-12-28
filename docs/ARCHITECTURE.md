@@ -70,3 +70,11 @@ Windows system DLL dependencies.
 Dear ImGui v1.93.1 is pinned in `third_party/imgui/UPSTREAM.md`. The project
 builds the core and the official Win32 and DX11 backends directly. No ImPlot,
 package manager, or GUI runtime installation is required.
+
+## Brand resources
+
+The supplied app icon, logo, and wordmark JPEGs live in `assets/` and are
+embedded through `resources/app.rc`. Windows Imaging Component decodes the
+wordmark/logo into Direct3D textures for the sidebar and builds the app icon
+used by the native window class. The generated ICO remains as a fallback.
+Windows Imaging Component is linked through the `windowscodecs` system library.

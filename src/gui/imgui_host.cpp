@@ -1,4 +1,5 @@
 #include "gui/imgui_host.h"
+#include "gui/resource.h"
 
 #include <algorithm>
 #include <array>
@@ -6,10 +7,12 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include <d3d11.h>
 #include <dxgi.h>
 #include <windows.h>
+#include <wincodec.h>
 
 #include "modules/battery.h"
 #include "modules/monitor.h"
@@ -27,6 +30,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(
 namespace {
 
 constexpr wchar_t kWindowClass[] = L"ShineCactusPCManagerImGui";
+constexpr int kAppIconResource = 101;
 constexpr size_t kHistorySize = 60;
 constexpr size_t kVolumeCapacity = 32;
 
@@ -36,6 +40,11 @@ struct AppState {
     ID3D11DeviceContext *context = nullptr;
     IDXGISwapChain *swap_chain = nullptr;
     ID3D11RenderTargetView *render_target = nullptr;
+    ID3D11ShaderResourceView *logo_texture = nullptr;
+    ID3D11ShaderResourceView *wordmark_texture = nullptr;
+    HICON app_icon = nullptr;
+    bool owns_app_icon = false;
+    bool com_initialized = false;
     MpmCpuSampler cpu_sampler{};
     MpmSystemSnapshot snapshot{};
     MpmBatteryInfo battery{};
@@ -55,6 +64,113 @@ struct AppState {
 };
 
 AppState *g_app = nullptr;
+
+bool decode_resource_image(HINSTANCE instance, int resource_id, UINT width, UINT height,
+                           REFWICPixelFormatGUID pixel_format,
+                           std::vector<uint8_t> &pixels) {
+    HRSRC resource = FindResourceW(instance, MAKEINTRESOURCEW(resource_id), RT_RCDATA);
+    if (resource == nullptr) return false;
+    const DWORD resource_size = SizeofResource(instance, resource);
+    HGLOBAL loaded = LoadResource(instance, resource);
+    BYTE *resource_bytes = static_cast<BYTE *>(LockResource(loaded));
+    if (resource_bytes == nullptr || resource_size == 0) return false;
+
+    IWICImagingFactory *factory = nullptr;
+    IWICStream *stream = nullptr;
+    IWICBitmapDecoder *decoder = nullptr;
+    IWICBitmapFrameDecode *frame = nullptr;
+    IWICBitmapScaler *scaler = nullptr;
+    IWICFormatConverter *converter = nullptr;
+    HRESULT result = CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                      CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(result)) result = factory->CreateStream(&stream);
+    if (SUCCEEDED(result)) result = stream->InitializeFromMemory(resource_bytes, resource_size);
+    if (SUCCEEDED(result))
+        result = factory->CreateDecoderFromStream(stream, nullptr,
+                                                  WICDecodeMetadataCacheOnLoad, &decoder);
+    if (SUCCEEDED(result)) result = decoder->GetFrame(0, &frame);
+    if (SUCCEEDED(result)) result = factory->CreateBitmapScaler(&scaler);
+    if (SUCCEEDED(result))
+        result = scaler->Initialize(frame, width, height, WICBitmapInterpolationModeFant);
+    if (SUCCEEDED(result)) result = factory->CreateFormatConverter(&converter);
+    if (SUCCEEDED(result))
+        result = converter->Initialize(scaler, pixel_format, WICBitmapDitherTypeNone,
+                                       nullptr, 0.0, WICBitmapPaletteTypeCustom);
+    if (SUCCEEDED(result)) {
+        pixels.resize(static_cast<size_t>(width) * height * 4);
+        result = converter->CopyPixels(nullptr, width * 4,
+                                       static_cast<UINT>(pixels.size()), pixels.data());
+    }
+
+    if (converter != nullptr) converter->Release();
+    if (scaler != nullptr) scaler->Release();
+    if (frame != nullptr) frame->Release();
+    if (decoder != nullptr) decoder->Release();
+    if (stream != nullptr) stream->Release();
+    if (factory != nullptr) factory->Release();
+    if (FAILED(result)) pixels.clear();
+    return SUCCEEDED(result);
+}
+
+ID3D11ShaderResourceView *create_image_texture(AppState &app, HINSTANCE instance,
+                                                int resource_id, UINT width, UINT height) {
+    std::vector<uint8_t> pixels;
+    if (!decode_resource_image(instance, resource_id, width, height,
+                               GUID_WICPixelFormat32bppRGBA, pixels)) return nullptr;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA initial{};
+    initial.pSysMem = pixels.data();
+    initial.SysMemPitch = width * 4;
+    ID3D11Texture2D *texture = nullptr;
+    ID3D11ShaderResourceView *view = nullptr;
+    HRESULT result = app.device->CreateTexture2D(&desc, &initial, &texture);
+    if (SUCCEEDED(result)) result = app.device->CreateShaderResourceView(texture, nullptr, &view);
+    if (texture != nullptr) texture->Release();
+    return SUCCEEDED(result) ? view : nullptr;
+}
+
+HICON create_app_icon(HINSTANCE instance) {
+    constexpr UINT icon_size = 256;
+    std::vector<uint8_t> pixels;
+    if (!decode_resource_image(instance, IDR_MPM_APP_IMAGE, icon_size, icon_size,
+                               GUID_WICPixelFormat32bppBGRA, pixels)) return nullptr;
+    BITMAPINFO bitmap_info{};
+    bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap_info.bmiHeader.biWidth = icon_size;
+    bitmap_info.bmiHeader.biHeight = -static_cast<LONG>(icon_size);
+    bitmap_info.bmiHeader.biPlanes = 1;
+    bitmap_info.bmiHeader.biBitCount = 32;
+    bitmap_info.bmiHeader.biCompression = BI_RGB;
+    void *bitmap_bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HBITMAP color_bitmap = CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS,
+                                            &bitmap_bits, nullptr, 0);
+    ReleaseDC(nullptr, screen);
+    if (color_bitmap == nullptr || bitmap_bits == nullptr) {
+        if (color_bitmap != nullptr) DeleteObject(color_bitmap);
+        return nullptr;
+    }
+    std::memcpy(bitmap_bits, pixels.data(), pixels.size());
+    const size_t mask_pitch = ((icon_size + 15u) / 16u) * 2u;
+    std::vector<uint8_t> mask(mask_pitch * icon_size, 0);
+    HBITMAP mask_bitmap = CreateBitmap(icon_size, icon_size, 1, 1, mask.data());
+    ICONINFO icon_info{};
+    icon_info.fIcon = TRUE;
+    icon_info.hbmColor = color_bitmap;
+    icon_info.hbmMask = mask_bitmap;
+    HICON icon = mask_bitmap != nullptr ? CreateIconIndirect(&icon_info) : nullptr;
+    if (mask_bitmap != nullptr) DeleteObject(mask_bitmap);
+    DeleteObject(color_bitmap);
+    return icon;
+}
 
 void release_render_target(AppState &app) {
     if (app.render_target != nullptr) {
@@ -145,25 +261,139 @@ std::string format_size(uint64_t bytes) {
     return wide_to_utf8(formatted);
 }
 
+void draw_cactus_mark(ImDrawList *draw, ImVec2 pos, float size) {
+    const ImU32 outline = IM_COL32(234, 244, 255, 255);
+    draw->AddRect(pos, ImVec2(pos.x + size, pos.y + size), IM_COL32(74, 128, 169, 255),
+                  size * 0.24f, 0, size * 0.045f);
+    const float cx = pos.x + size * 0.5f;
+    const float y0 = pos.y + size * 0.25f;
+    const float y1 = pos.y + size * 0.67f;
+    const float foot = pos.y + size * 0.79f;
+    const float arm = size * 0.21f;
+    const float sw = size * 0.065f;
+    // Geometric cactus fork, based on the supplied Shine Cactus emblem.
+    draw->AddLine(ImVec2(cx, foot), ImVec2(cx, y0), outline, sw);
+    draw->AddLine(ImVec2(cx, y1), ImVec2(cx - arm, y1 - size * 0.12f), outline, sw);
+    draw->AddLine(ImVec2(cx - arm, y1 - size * 0.12f),
+                  ImVec2(cx - arm, y0 + size * 0.16f), outline, sw);
+    draw->AddLine(ImVec2(cx - arm, y0 + size * 0.16f),
+                  ImVec2(cx - arm - size * 0.09f, y0 + size * 0.10f), outline, sw);
+    draw->AddLine(ImVec2(cx - arm - size * 0.09f, y0 + size * 0.10f),
+                  ImVec2(cx - arm - size * 0.09f, y1 - size * 0.14f), outline, sw);
+    draw->AddLine(ImVec2(cx, y1), ImVec2(cx + arm, y1 - size * 0.12f), outline, sw);
+    draw->AddLine(ImVec2(cx + arm, y1 - size * 0.12f),
+                  ImVec2(cx + arm, y0 + size * 0.16f), outline, sw);
+    draw->AddLine(ImVec2(cx + arm, y0 + size * 0.16f),
+                  ImVec2(cx + arm + size * 0.09f, y0 + size * 0.10f), outline, sw);
+    draw->AddLine(ImVec2(cx + arm + size * 0.09f, y0 + size * 0.10f),
+                  ImVec2(cx + arm + size * 0.09f, y1 - size * 0.14f), outline, sw);
+}
+
+void draw_sparkline(const float *history, size_t count, ImVec2 size, ImU32 color) {
+    if (size.x < 0.0f) size.x = ImGui::GetContentRegionAvail().x;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y),
+                        IM_COL32(13, 21, 32, 255), 5.0f);
+    if (history != nullptr && count > 1) {
+        const float pad = 5.0f;
+        const float w = size.x - pad * 2.0f;
+        const float h = size.y - pad * 2.0f;
+        ImVec2 points[kHistorySize];
+        for (size_t i = 0; i < count; ++i) {
+            const float x = pad + w * static_cast<float>(i) / static_cast<float>(count - 1);
+            const float y = pad + h * (1.0f - std::clamp(history[i], 0.0f, 100.0f) / 100.0f);
+            points[i] = ImVec2(origin.x + x, origin.y + y);
+        }
+        draw->AddPolyline(points, static_cast<int>(count), color, 0, 2.0f);
+        draw->AddCircleFilled(points[count - 1], 3.0f, color);
+    }
+    ImGui::Dummy(size);
+}
+
+void draw_history_chart(const char *title, const char *subtitle,
+                        const float *history, size_t count, bool valid,
+                        float current, ImVec2 size, ImU32 accent) {
+    ImGui::BeginChild(title, size, true, ImGuiWindowFlags_NoScrollbar);
+    ImGui::Text("%s", title);
+    ImGui::SameLine(ImGui::GetWindowWidth() - 112.0f);
+    if (valid) ImGui::TextColored(ImVec4(0.91f, 0.95f, 1.0f, 1.0f), "%.0f%%", current);
+    else ImGui::TextDisabled("Unavailable");
+    ImGui::TextDisabled("%s", subtitle);
+    ImGui::Spacing();
+    const ImVec2 plot_origin = ImGui::GetCursorScreenPos();
+    const float plot_width = ImGui::GetContentRegionAvail().x;
+    const float plot_height = ImGui::GetContentRegionAvail().y - 21.0f;
+    const ImVec2 plot_end(plot_origin.x + plot_width, plot_origin.y + plot_height);
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(plot_origin, plot_end, IM_COL32(13, 20, 31, 255), 5.0f);
+    constexpr float left = 34.0f;
+    constexpr float right = 9.0f;
+    constexpr float top = 10.0f;
+    constexpr float bottom = 15.0f;
+    const float graph_left = plot_origin.x + left;
+    const float graph_right = plot_end.x - right;
+    const float graph_top = plot_origin.y + top;
+    const float graph_bottom = plot_end.y - bottom;
+    const float graph_height = graph_bottom - graph_top;
+    for (int i = 0; i <= 4; ++i) {
+        const float y = graph_top + graph_height * static_cast<float>(i) / 4.0f;
+        draw->AddLine(ImVec2(graph_left, y), ImVec2(graph_right, y),
+                      IM_COL32(49, 64, 82, 115), 1.0f);
+        char label[8];
+        std::snprintf(label, sizeof(label), "%d", 100 - i * 25);
+        draw->AddText(ImVec2(plot_origin.x + 4, y - 6), IM_COL32(118, 136, 157, 255), label);
+    }
+    if (valid && history != nullptr && count > 1 && graph_right > graph_left && graph_height > 1) {
+        ImVec2 points[kHistorySize + 2];
+        points[0] = ImVec2(graph_left, graph_bottom);
+        for (size_t i = 0; i < count; ++i) {
+            const float x = graph_left + (graph_right - graph_left) *
+                            static_cast<float>(i) / static_cast<float>(count - 1);
+            const float y = graph_bottom - graph_height *
+                            std::clamp(history[i], 0.0f, 100.0f) / 100.0f;
+            points[i + 1] = ImVec2(x, y);
+        }
+        points[count + 1] = ImVec2(graph_right, graph_bottom);
+        const ImU32 fill = (accent & 0x00FFFFFFu) | IM_COL32(0, 0, 0, 35);
+        for (size_t i = 1; i < count; ++i)
+            draw->AddQuadFilled(points[i], points[i + 1],
+                                ImVec2(points[i + 1].x, graph_bottom),
+                                ImVec2(points[i].x, graph_bottom), fill);
+        draw->AddPolyline(points + 1, static_cast<int>(count), accent, 0, 2.5f);
+        draw->AddCircleFilled(points[count], 4.0f, accent);
+    } else {
+        draw->AddText(ImVec2(graph_left + 12, graph_top + 14),
+                      IM_COL32(129, 146, 166, 255), "Collecting samples...");
+    }
+    ImGui::Dummy(ImVec2(plot_width, plot_height));
+    ImGui::EndChild();
+}
+
 void draw_metric_card(const char *title, const char *icon, bool valid,
                       double value, const char *unit, const float *history,
-                      size_t history_count, const char *detail) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(20, 29, 43, 255));
-    ImGui::BeginChild(title, ImVec2(0, 168), true, ImGuiWindowFlags_NoScrollbar);
-    ImGui::TextColored(ImVec4(0.25f, 0.76f, 0.94f, 1.0f), "%s", icon);
+                      size_t history_count, const char *detail, ImU32 accent) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(22, 32, 47, 255));
+    ImGui::BeginChild(title, ImVec2(0, 182), true, ImGuiWindowFlags_NoScrollbar);
+    ImGui::TextColored(ImVec4(0.49f, 0.69f, 0.91f, 1.0f), "%s", icon);
     ImGui::SameLine();
     ImGui::TextDisabled("%s", title);
     ImGui::Spacing();
     if (valid) ImGui::Text("%.0f%s", value, unit);
     else ImGui::TextDisabled("Unavailable");
     ImGui::TextDisabled("%s", detail);
+    ImGui::Spacing();
     if (history_count > 1) {
-        ImGui::PushStyleColor(ImGuiCol_PlotLines, IM_COL32(56, 190, 230, 255));
-        ImGui::PlotLines("##trend", history, static_cast<int>(history_count), 0,
-                         nullptr, 0.0f, 100.0f, ImVec2(-1, 43));
+        draw_sparkline(history, history_count, ImVec2(-1, 48), accent);
+    } else if (valid && std::strcmp(title, "Disk Usage") == 0) {
+        ImGui::SetNextItemWidth(-1);
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, accent);
+        ImGui::ProgressBar(static_cast<float>(value / 100.0), ImVec2(-1, 14), "");
         ImGui::PopStyleColor();
+    } else if (std::strcmp(title, "Network Activity") == 0) {
+        ImGui::TextDisabled("No throughput sample available");
     } else {
-        ImGui::Dummy(ImVec2(1, 43));
+        draw_sparkline(nullptr, 0, ImVec2(-1, 48), accent);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -180,16 +410,37 @@ void draw_overview(AppState &app) {
             ImGui::TableNextColumn();
             if (i == 0) draw_metric_card("CPU Usage", "CPU", app.snapshot.cpu_valid,
                          app.snapshot.cpu_usage_percent, "%", app.cpu_history.data(),
-                         app.cpu_history_count, "Current processor load");
+                         app.cpu_history_count, "Current processor load", IM_COL32(63, 194, 232, 255));
             else if (i == 1) draw_metric_card("Memory Usage", "RAM", app.snapshot.memory_valid,
                          app.snapshot.memory_usage_percent, "%", app.memory_history.data(),
-                         app.memory_history_count, "Physical memory in use");
+                         app.memory_history_count, "Physical memory in use", IM_COL32(118, 153, 255, 255));
             else if (i == 2) draw_metric_card("Disk Usage", "DISK", app.snapshot.disk_valid,
                          app.snapshot.disk_usage_percent, "%", nullptr, 0,
-                         app.snapshot.disk_valid ? "Windows system drive" : "System drive unavailable");
+                         app.snapshot.disk_valid ? "Windows system drive" : "System drive unavailable",
+                         IM_COL32(242, 176, 83, 255));
             else draw_metric_card("Network Activity", "NET", false, 0, "", nullptr, 0,
-                         "Throughput source not connected");
+                         "Throughput source not connected", IM_COL32(114, 133, 154, 255));
         }
+        ImGui::EndTable();
+    }
+    ImGui::Spacing();
+    if (ImGui::BeginTable("overview_graphs", 2, ImGuiTableFlags_SizingStretchProp |
+                                                   ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("CPU trend", ImGuiTableColumnFlags_WidthStretch, 1.55f);
+        ImGui::TableSetupColumn("Memory trend", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        draw_history_chart("CPU performance", "Live history · 60-second window",
+                           app.cpu_history.data(), app.cpu_history_count,
+                           app.snapshot.cpu_valid,
+                           static_cast<float>(app.snapshot.cpu_usage_percent),
+                           ImVec2(-1, 270), IM_COL32(63, 194, 232, 255));
+        ImGui::TableNextColumn();
+        draw_history_chart("Memory pressure", "Physical memory utilization",
+                           app.memory_history.data(), app.memory_history_count,
+                           app.snapshot.memory_valid,
+                           static_cast<float>(app.snapshot.memory_usage_percent),
+                           ImVec2(-1, 270), IM_COL32(118, 153, 255, 255));
         ImGui::EndTable();
     }
     ImGui::Spacing();
@@ -336,16 +587,48 @@ void draw_placeholder(int page) {
 
 void draw_sidebar(AppState &app) {
     ImGui::BeginChild("sidebar", ImVec2(218, 0), false);
-    ImGui::Dummy(ImVec2(1, 10));
-    ImGui::TextColored(ImVec4(0.20f, 0.78f, 0.96f, 1), "◆  SHINE CACTUS");
-    ImGui::TextDisabled("     PC MANAGER");
-    ImGui::Spacing(); ImGui::Spacing();
+    ImGui::Dummy(ImVec2(1, 5));
+    if (app.logo_texture != nullptr) {
+        ImGui::Image(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(app.logo_texture))),
+                     ImVec2(49, 49));
+        ImGui::SameLine(0, 4);
+    } else {
+        const ImVec2 mark = ImGui::GetCursorScreenPos();
+        draw_cactus_mark(ImGui::GetWindowDrawList(), mark, 49.0f);
+        ImGui::Dummy(ImVec2(53, 49));
+        ImGui::SameLine(0, 4);
+    }
+    if (app.wordmark_texture != nullptr) {
+        ImGui::Image(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(app.wordmark_texture))),
+                     ImVec2(117, 66));
+    } else {
+        ImGui::BeginGroup();
+        ImGui::Text("SHINE");
+        ImGui::TextColored(ImVec4(0.37f, 0.76f, 0.94f, 1), "CACTUS");
+        ImGui::TextDisabled("PC MANAGER");
+        ImGui::EndGroup();
+    }
+    ImGui::Spacing(); ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+    const char *nav_codes[] = {"OV", "CPU", "DR", "PM", "CL", "NW", "BT", "WM", "ST"};
     for (int i = 0; i < static_cast<int>(sizeof(kPages) / sizeof(kPages[0])); ++i) {
-        if (i == app.page) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(35, 94, 145, 255));
+        const bool selected = i == app.page;
+        if (selected) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(31, 74, 111, 255));
         else ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(15, 22, 34, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(36, 65, 94, 255));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(42, 108, 162, 255));
-        if (ImGui::Button(kPages[i], ImVec2(-1, 38))) app.page = i;
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(34, 51, 72, 255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(42, 89, 129, 255));
+        const ImVec2 button_pos = ImGui::GetCursorScreenPos();
+        char button_id[32];
+        std::snprintf(button_id, sizeof(button_id), "##sidebar_nav_%d", i);
+        if (ImGui::Button(button_id, ImVec2(-1, 42))) app.page = i;
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        const ImU32 badge_bg = selected ? IM_COL32(67, 144, 190, 255) : IM_COL32(32, 45, 62, 255);
+        draw->AddRectFilled(ImVec2(button_pos.x + 8, button_pos.y + 7),
+                            ImVec2(button_pos.x + 43, button_pos.y + 35), badge_bg, 5.0f);
+        draw->AddText(ImVec2(button_pos.x + (i == 1 ? 12.0f : 13.0f), button_pos.y + 15),
+                      IM_COL32(231, 241, 250, 255), nav_codes[i]);
+        draw->AddText(ImVec2(button_pos.x + 55, button_pos.y + 14),
+                      selected ? IM_COL32(244, 249, 255, 255) : IM_COL32(177, 192, 208, 255),
+                      kPages[i]);
         ImGui::PopStyleColor(3);
     }
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 56);
@@ -362,7 +645,9 @@ void draw_dashboard(AppState &app) {
     draw_sidebar(app);
     ImGui::SameLine(0, 18);
     ImGui::BeginChild("main_content", ImVec2(0, 0), false);
+    if (ImGui::GetIO().Fonts->Fonts.Size > 1) ImGui::PushFont(ImGui::GetIO().Fonts->Fonts[1]);
     ImGui::Text("%s", kPages[app.page]);
+    if (ImGui::GetIO().Fonts->Fonts.Size > 1) ImGui::PopFont();
     ImGui::SameLine(ImGui::GetWindowWidth() - 310);
     if (app.monitor_status == MPM_OK)
         ImGui::TextColored(ImVec4(0.30f, 0.82f, 0.64f, 1), "●  Monitoring active");
@@ -409,12 +694,17 @@ void shutdown(AppState &app, HINSTANCE instance) {
         ImGui_ImplWin32_Shutdown();
         ImGui::DestroyContext();
     }
+    if (app.logo_texture) { app.logo_texture->Release(); app.logo_texture = nullptr; }
+    if (app.wordmark_texture) { app.wordmark_texture->Release(); app.wordmark_texture = nullptr; }
     release_render_target(app);
     if (app.swap_chain) { app.swap_chain->Release(); app.swap_chain = nullptr; }
     if (app.context) { app.context->Release(); app.context = nullptr; }
     if (app.device) { app.device->Release(); app.device = nullptr; }
     if (app.window) { DestroyWindow(app.window); app.window = nullptr; }
     UnregisterClassW(kWindowClass, instance);
+    if (app.owns_app_icon && app.app_icon != nullptr) DestroyIcon(app.app_icon);
+    app.app_icon = nullptr;
+    if (app.com_initialized) CoUninitialize();
     g_app = nullptr;
 }
 
@@ -424,6 +714,14 @@ extern "C" int mpm_imgui_host_run(HINSTANCE instance, int show_command) {
     AppState app;
     g_app = &app;
     mpm_monitor_init_cpu_sampler(&app.cpu_sampler);
+    const HRESULT com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    app.com_initialized = SUCCEEDED(com_result);
+    if (app.com_initialized) {
+        app.app_icon = create_app_icon(instance);
+        app.owns_app_icon = app.app_icon != nullptr;
+    }
+    if (app.app_icon == nullptr)
+        app.app_icon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_MPM_APP_ICON));
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -431,8 +729,13 @@ extern "C" int mpm_imgui_host_run(HINSTANCE instance, int show_command) {
     wc.lpfnWndProc = window_proc;
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = app.app_icon;
+    wc.hIconSm = wc.hIcon;
     wc.lpszClassName = kWindowClass;
-    if (!RegisterClassExW(&wc)) return 1;
+    if (!RegisterClassExW(&wc)) {
+        shutdown(app, instance);
+        return 1;
+    }
 
     RECT rect{0, 0, 1400, 900};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
@@ -446,22 +749,32 @@ extern "C" int mpm_imgui_host_run(HINSTANCE instance, int show_command) {
                     L"Shine Cactus PC Manager", MB_ICONERROR | MB_OK);
         return 1;
     }
+    app.logo_texture = create_image_texture(app, instance, IDR_MPM_LOGO_IMAGE, 256, 256);
+    app.wordmark_texture = create_image_texture(app, instance, IDR_MPM_WORDMARK_IMAGE, 900, 506);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.0f);
+    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\seguisb.ttf", 19.0f);
     ImGui::StyleColorsDark();
     ImGuiStyle &style = ImGui::GetStyle();
     style.WindowPadding = ImVec2(20, 18);
     style.FramePadding = ImVec2(12, 8);
     style.ItemSpacing = ImVec2(10, 10);
-    style.WindowRounding = 5;
-    style.ChildRounding = 5;
-    style.FrameRounding = 4;
+    style.WindowRounding = 7;
+    style.ChildRounding = 8;
+    style.FrameRounding = 5;
+    style.GrabRounding = 5;
     style.Colors[ImGuiCol_WindowBg] = ImVec4(0.055f, 0.075f, 0.105f, 1.0f);
     style.Colors[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.095f, 0.13f, 1.0f);
     style.Colors[ImGuiCol_Border] = ImVec4(0.15f, 0.19f, 0.25f, 1.0f);
     style.Colors[ImGuiCol_Text] = ImVec4(0.91f, 0.94f, 0.98f, 1.0f);
     style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.52f, 0.59f, 0.68f, 1.0f);
+    style.Colors[ImGuiCol_Separator] = ImVec4(0.16f, 0.22f, 0.29f, 1.0f);
+    style.Colors[ImGuiCol_FrameBg] = ImVec4(0.08f, 0.12f, 0.18f, 1.0f);
+    style.Colors[ImGuiCol_PlotHistogram] = ImVec4(0.24f, 0.69f, 0.86f, 1.0f);
     if (!ImGui_ImplWin32_Init(app.window) || !ImGui_ImplDX11_Init(app.device, app.context)) {
         shutdown(app, instance);
         MessageBoxW(nullptr, L"Dear ImGui could not initialize its Windows renderer.",

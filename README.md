@@ -102,9 +102,13 @@ needed. GCC/G++ MinGW-w64 and GNU Make are required. C++ runtime libraries are
 linked statically; Direct3D, DXGI, D3DCompiler and other Windows system DLLs are
 provided by Windows.
 
+The supplied Shine Cactus app icon, logo, and wordmark JPEGs are embedded into
+the executable. Windows Imaging Component decodes the images for the window icon
+and dashboard branding, so the app does not need loose image files at runtime.
+
 ## Dashboard status
 
-- **Overview and System Monitor:** Real CPU, physical memory and Windows system-drive metrics from the existing C monitor module; fixed 60-sample CPU/memory history.
+- **Overview and System Monitor:** Real CPU, physical memory and Windows system-drive metrics from the existing C monitor module; fixed 60-sample CPU/memory history with labeled live charts.
 - **Battery:** Charge, AC/charging state and capacity health when Windows/device firmware reports it. Queried every 15 seconds.
 - **Storage Scanner:** Real logical volume labels and capacity/free space from the C storage module.
 - **Other pages:** Navigation is present, with clear status text for features that are not yet integrated into this GUI. The existing C modules remain in the project.

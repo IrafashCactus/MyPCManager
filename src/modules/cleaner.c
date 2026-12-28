@@ -409,6 +409,8 @@ static MpmStatus scan_temp_directory(MpmCleanupPlan *plan,
 
 static void query_recycle_bin(MpmCleanupPlan *plan) {
     SHQUERYRBINFO info;
+    uint64_t recycle_size;
+    uint64_t recycle_items;
 
     memset(&info, 0, sizeof(info));
     info.cbSize = sizeof(info);
@@ -416,11 +418,13 @@ static void query_recycle_bin(MpmCleanupPlan *plan) {
     if (SHQueryRecycleBinW(NULL, &info) == S_OK) {
         plan->recycle_bin_queried = 1;
         plan->preview_summary.recycle_bin_available = 1;
-        plan->preview_summary.recycle_bin_items = (uint64_t)info.i64NumItems;
-        plan->preview_summary.recycle_bin_bytes = (uint64_t)info.i64Size;
+        recycle_items = info.i64NumItems > 0 ? (uint64_t)info.i64NumItems : 0u;
+        recycle_size = info.i64Size > 0 ? (uint64_t)info.i64Size : 0u;
+        plan->preview_summary.recycle_bin_items = recycle_items;
+        plan->preview_summary.recycle_bin_bytes = recycle_size;
         if (UINT64_MAX - plan->preview_summary.total_bytes >=
-            (uint64_t)info.i64Size) {
-            plan->preview_summary.total_bytes += (uint64_t)info.i64Size;
+            recycle_size) {
+            plan->preview_summary.total_bytes += recycle_size;
         } else {
             plan->preview_summary.total_bytes = UINT64_MAX;
         }
@@ -543,6 +547,14 @@ MpmStatus mpm_cleaner_scan(uint32_t categories,
     return status;
 }
 
+static void add_reclaimed_bytes(uint64_t *total, uint64_t amount) {
+    if (UINT64_MAX - *total >= amount) {
+        *total += amount;
+    } else {
+        *total = UINT64_MAX;
+    }
+}
+
 /**
  * @brief Validates a candidate right before deletion and attempts removal.
  *
@@ -656,7 +668,7 @@ MpmStatus mpm_cleaner_execute_plan(const MpmCleanupPlan *plan,
         rc = delete_single_candidate(plan, entry, &reclaimed);
         if (rc > 0) {
             report->deleted_files++;
-            report->reclaimed_bytes += reclaimed;
+            add_reclaimed_bytes(&report->reclaimed_bytes, reclaimed);
         } else if (rc == 0) {
             report->skipped_count++;
         } else {
@@ -728,8 +740,16 @@ MpmStatus mpm_cleaner_execute_plan(const MpmCleanupPlan *plan,
             hr_after = SHQueryRecycleBinW(NULL, &after);
             if (hr_before == S_OK && hr_after == S_OK &&
                 before.i64Size >= after.i64Size) {
-                report->reclaimed_bytes +=
-                    (uint64_t)(before.i64Size - after.i64Size);
+                if (before.i64Size >= 0) {
+                    uint64_t before_size = (uint64_t)before.i64Size;
+                    uint64_t after_size =
+                        after.i64Size > 0 ? (uint64_t)after.i64Size : 0u;
+                    if (before_size >= after_size) {
+                        add_reclaimed_bytes(
+                            &report->reclaimed_bytes,
+                            before_size - after_size);
+                    }
+                }
             }
         } else {
             /* Recycle Bin may already be empty (E_UNEXPECTED) or denied. */

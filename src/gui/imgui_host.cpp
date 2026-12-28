@@ -6,15 +6,20 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <d3d11.h>
 #include <dxgi.h>
 #include <windows.h>
 #include <wincodec.h>
+#include <shlobj.h>
 
 #include "modules/battery.h"
+#include "modules/cleaner.h"
 #include "modules/monitor.h"
 #include "modules/storage.h"
 
@@ -61,9 +66,175 @@ struct AppState {
     std::chrono::steady_clock::time_point next_battery{};
     int page = 0;
     bool first_battery_sample = true;
+    std::mutex fs_mutex;
+    std::thread fs_worker;
+    std::atomic<bool> fs_cancel{false};
+    bool fs_running = false;
+    bool fs_done = false;
+    int fs_kind = 0;
+    MpmStatus fs_status = MPM_OK;
+    MpmStorageScanResult storage_scan{};
+    MpmStorageScanResult storage_progress{};
+    MpmCleanupPlan cleaner_plan{};
+    bool cleaner_plan_valid = false;
+    MpmCleanupSummary cleaner_summary{};
+    MpmCleanupSummary cleaner_progress{};
+    bool cleaner_ready = false;
+    bool cleaner_preview_reviewed = false;
+    wchar_t folder_path[1024]{};
+    wchar_t scan_error[256]{};
+    uint32_t cleaner_categories = MPM_CLEAN_USER_TEMP | MPM_CLEAN_WIN_TEMP;
 };
 
 AppState *g_app = nullptr;
+
+int worker_cancel(void *ctx) {
+    return static_cast<AppState *>(ctx)->fs_cancel.load(std::memory_order_relaxed) ? 1 : 0;
+}
+
+void storage_progress_cb(const MpmStorageScanResult *partial, void *ctx) {
+    AppState *app = static_cast<AppState *>(ctx);
+    std::lock_guard<std::mutex> lock(app->fs_mutex);
+    app->storage_progress = *partial;
+}
+
+void cleaner_progress_cb(const MpmCleanupSummary *partial, void *ctx) {
+    AppState *app = static_cast<AppState *>(ctx);
+    std::lock_guard<std::mutex> lock(app->fs_mutex);
+    app->cleaner_progress = *partial;
+}
+
+void release_cleaner_plan(AppState &app) {
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        if (app.cleaner_plan_valid) {
+            mpm_cleaner_plan_free(&app.cleaner_plan);
+            app.cleaner_plan_valid = false;
+        }
+        app.cleaner_ready = false;
+    }
+}
+
+void start_storage_scan(AppState &app) {
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        if (app.fs_running) return;
+    }
+    if (app.fs_worker.joinable()) app.fs_worker.join();
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        app.fs_running = true;
+        app.fs_done = false;
+        app.fs_kind = 1;
+        app.fs_status = MPM_OK;
+        app.storage_progress = {};
+        app.storage_scan = {};
+        app.fs_cancel.store(false, std::memory_order_relaxed);
+    }
+    const std::wstring path(app.folder_path);
+    app.fs_worker = std::thread([&app, path]() {
+        MpmStorageScanResult result{};
+        const MpmStatus status = mpm_storage_scan_folder(path.c_str(), worker_cancel,
+                                                         storage_progress_cb, &app, &result);
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        app.storage_scan = result;
+        app.fs_status = status;
+        app.fs_running = false;
+        app.fs_done = true;
+    });
+}
+
+void start_cleaner_scan(AppState &app) {
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        if (app.fs_running) return;
+    }
+    if (app.fs_worker.joinable()) app.fs_worker.join();
+    release_cleaner_plan(app);
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        app.fs_running = true;
+        app.fs_done = false;
+        app.fs_kind = 2;
+        app.fs_status = MPM_OK;
+        app.cleaner_ready = false;
+        app.cleaner_preview_reviewed = false;
+        app.cleaner_progress = {};
+        app.cleaner_summary = {};
+        app.fs_cancel.store(false, std::memory_order_relaxed);
+    }
+    const uint32_t categories = app.cleaner_categories;
+    app.fs_worker = std::thread([&app, categories]() {
+        const MpmStatus status = mpm_cleaner_scan(categories, worker_cancel,
+                                                   cleaner_progress_cb, &app,
+                                                   &app.cleaner_plan);
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        app.fs_status = status;
+        app.cleaner_summary = app.cleaner_plan.preview_summary;
+        if (status == MPM_OK) {
+            app.cleaner_plan_valid = true;
+            app.cleaner_ready = true;
+        } else {
+            mpm_cleaner_plan_free(&app.cleaner_plan);
+            app.cleaner_plan_valid = false;
+        }
+        app.fs_running = false;
+        app.fs_done = true;
+    });
+}
+
+void start_cleaner_execute(AppState &app) {
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        if (app.fs_running) return;
+        if (!app.cleaner_plan_valid || !app.cleaner_ready) return;
+    }
+    if (app.fs_worker.joinable()) app.fs_worker.join();
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        if (!app.cleaner_plan_valid) return;
+        app.fs_running = true;
+        app.fs_done = false;
+        app.fs_kind = 3;
+        app.cleaner_ready = false;
+        app.cleaner_preview_reviewed = false;
+        app.cleaner_progress = {};
+        app.fs_cancel.store(false, std::memory_order_relaxed);
+    }
+    const uint32_t categories =
+        app.cleaner_categories & app.cleaner_plan.scanned_categories;
+    app.fs_worker = std::thread([&app, categories]() {
+        MpmCleanupSummary report{};
+        const MpmStatus status = mpm_cleaner_execute_plan(
+            &app.cleaner_plan, categories, 1, worker_cancel,
+            cleaner_progress_cb, &app, &report);
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        app.fs_status = status;
+        app.cleaner_summary = report;
+        app.cleaner_ready = false;
+        app.fs_running = false;
+        app.fs_done = true;
+    });
+}
+
+void collect_worker(AppState &app) {
+    bool done;
+    int kind = 0;
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        done = app.fs_done;
+        kind = app.fs_kind;
+    }
+    if (done && app.fs_worker.joinable()) {
+        app.fs_worker.join();
+        if (kind == 3) release_cleaner_plan(app);
+    }
+}
+
+bool worker_active(AppState &app) {
+    std::lock_guard<std::mutex> lock(app.fs_mutex);
+    return app.fs_running;
+}
 
 bool decode_resource_image(HINSTANCE instance, int resource_id, UINT width, UINT height,
                            REFWICPixelFormatGUID pixel_format,
@@ -528,40 +699,258 @@ void draw_monitor_page(AppState &app) {
 }
 
 void draw_storage_page(AppState &app) {
-    ImGui::TextDisabled("Logical volumes reported by Windows. Folder analysis is not connected here yet.");
-    ImGui::SameLine();
-    if (ImGui::Button("Refresh volumes")) refresh_volumes(app);
-    if (app.storage_status != MPM_OK) {
-        ImGui::TextColored(ImVec4(1.0f, 0.48f, 0.38f, 1), "Volume information unavailable");
-        return;
+    collect_worker(app);
+    const bool busy = worker_active(app);
+    bool worker_done = false;
+    int worker_kind = 0;
+    MpmStatus worker_status = MPM_OK;
+    MpmStorageScanResult final_scan{};
+    MpmStorageScanResult progress{};
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        worker_done = app.fs_done;
+        worker_kind = app.fs_kind;
+        worker_status = app.fs_status;
+        final_scan = app.storage_scan;
+        progress = app.storage_progress;
     }
-    if (ImGui::BeginTable("volume_table", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
-                                                ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Drive", ImGuiTableColumnFlags_WidthFixed, 100);
-        ImGui::TableSetupColumn("Volume", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-        ImGui::TableSetupColumn("Capacity", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::Text("Volumes");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Refresh volumes")) refresh_volumes(app);
+    if (app.storage_status != MPM_OK) ImGui::TextDisabled("Volume information unavailable");
+    else if (ImGui::BeginTable("volume_table", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
+                                                    ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Drive", ImGuiTableColumnFlags_WidthFixed, 76);
+        ImGui::TableSetupColumn("Volume label", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn("Total", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Used", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn("Free", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < app.volume_count; ++i) {
-            const auto &volume = app.volumes[i];
+            const auto &v = app.volumes[i];
             ImGui::TableNextRow();
-            const std::string root = wide_to_utf8(volume.root_path);
-            const std::string label = wide_to_utf8(volume.volume_name[0] ? volume.volume_name : L"Local volume");
-            ImGui::TableNextColumn(); ImGui::Text("%s", root.c_str());
-            ImGui::TableNextColumn(); ImGui::Text("%s", label.c_str());
-            ImGui::TableNextColumn();
-            if (volume.capacity_available) {
-                const std::string used = format_size(volume.used_bytes);
-                const std::string total = format_size(volume.total_bytes);
-                ImGui::Text("%s / %s", used.c_str(), total.c_str());
-            } else ImGui::TextDisabled("Unavailable");
-            ImGui::TableNextColumn();
-            if (volume.capacity_available) {
-                const std::string free_bytes = format_size(volume.free_bytes);
-                ImGui::Text("%s", free_bytes.c_str());
-            } else ImGui::TextDisabled("Unavailable");
+            ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(v.root_path).c_str());
+            ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(v.volume_name[0] ? v.volume_name : L"Local volume").c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(v.capacity_available ? format_size(v.total_bytes).c_str() : "Unavailable");
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(v.capacity_available ? format_size(v.used_bytes).c_str() : "Unavailable");
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(v.capacity_available ? format_size(v.free_bytes).c_str() : "Unavailable");
         }
         ImGui::EndTable();
+    }
+
+    ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+    ImGui::Text("Read-only folder scan");
+    ImGui::TextDisabled("%s", app.folder_path[0] ? wide_to_utf8(app.folder_path).c_str() : "No folder selected");
+    ImGui::SameLine();
+    if (ImGui::Button("Choose folder") && !busy) {
+        BROWSEINFOW browse{};
+        browse.hwndOwner = app.window;
+        browse.lpszTitle = L"Choose a folder to scan (read-only)";
+        browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+        PIDLIST_ABSOLUTE item = SHBrowseForFolderW(&browse);
+        if (item != nullptr) {
+            SHGetPathFromIDListW(item, app.folder_path);
+            CoTaskMemFree(item);
+        }
+    }
+    bool running = false;
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        running = app.fs_running && app.fs_kind == 1;
+    }
+    if (!busy && ImGui::Button("Scan folder")) {
+        if (app.folder_path[0] != L'\0') start_storage_scan(app);
+        else ImGui::OpenPopup("Folder required");
+    }
+    ImGui::SameLine();
+    if (running && ImGui::Button("Cancel scan")) app.fs_cancel.store(true, std::memory_order_relaxed);
+    if (ImGui::BeginPopupModal("Folder required", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Choose or enter a folder path first.");
+        if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (running) {
+        ImGui::Text("Scanning…  %llu files · %s", static_cast<unsigned long long>(progress.file_count),
+                    format_size(progress.total_bytes).c_str());
+        ImGui::ProgressBar(-1.0f, ImVec2(-1, 10), "");
+    }
+    if (worker_done && worker_kind == 1) {
+        if (worker_status == MPM_OK) ImGui::TextColored(ImVec4(0.35f, 0.82f, 0.65f, 1), "Scan complete");
+        else if (worker_status == MPM_ERR_CANCELLED) ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.35f, 1), "Scan cancelled");
+        else ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1), "Scan failed: %s", mpm_status_to_string(worker_status));
+        ImGui::Text("%llu files · %llu folders · %llu skipped · %s total",
+                    static_cast<unsigned long long>(final_scan.file_count),
+                    static_cast<unsigned long long>(final_scan.folder_count),
+                    static_cast<unsigned long long>(final_scan.skipped_count),
+                    format_size(final_scan.total_bytes).c_str());
+        if (worker_status == MPM_OK && final_scan.file_count == 0) {
+            ImGui::TextDisabled("No files found in the selected folder.");
+        }
+        if (ImGui::BeginTable("largest_files", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
+                                                     ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
+                              ImVec2(-1, 220))) {
+            ImGui::TableSetupColumn("Largest files", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 110);
+            ImGui::TableHeadersRow();
+            for (size_t i = 0; i < final_scan.largest_count; ++i) {
+                const auto &f = final_scan.largest_files[i];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(wide_to_utf8(f.name).c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(wide_to_utf8(f.path).c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(format_size(f.size_bytes).c_str());
+            }
+            ImGui::EndTable();
+        }
+    }
+}
+
+void draw_cleaner_page(AppState &app) {
+    collect_worker(app);
+    const bool busy = worker_active(app);
+    bool worker_done = false;
+    int worker_kind = 0;
+    MpmStatus worker_status = MPM_OK;
+    bool cleaner_ready = false;
+    bool cleaner_plan_valid = false;
+    bool cleaner_preview_reviewed = false;
+    MpmCleanupPlan *plan = nullptr;
+    MpmCleanupSummary summary{};
+    MpmCleanupSummary progress{};
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        worker_done = app.fs_done;
+        worker_kind = app.fs_kind;
+        worker_status = app.fs_status;
+        cleaner_ready = app.cleaner_ready;
+        cleaner_plan_valid = app.cleaner_plan_valid;
+        cleaner_preview_reviewed = app.cleaner_preview_reviewed;
+        if (cleaner_plan_valid) plan = &app.cleaner_plan;
+        summary = app.cleaner_summary;
+        progress = app.cleaner_progress;
+    }
+    ImGui::TextDisabled("Only allow-listed temporary locations and the Recycle Bin are eligible.");
+    bool user_temp = (app.cleaner_categories & MPM_CLEAN_USER_TEMP) != 0;
+    bool windows_temp = (app.cleaner_categories & MPM_CLEAN_WIN_TEMP) != 0;
+    bool recycle = (app.cleaner_categories & MPM_CLEAN_RECYCLE_BIN) != 0;
+    ImGui::BeginDisabled(busy || cleaner_ready);
+    if (ImGui::Checkbox("Current-user temporary files##clean_user", &user_temp)) {
+        if (user_temp) app.cleaner_categories |= MPM_CLEAN_USER_TEMP; else app.cleaner_categories &= ~MPM_CLEAN_USER_TEMP;
+    }
+    if (ImGui::Checkbox("Windows temporary files##clean_windows", &windows_temp)) {
+        if (windows_temp) app.cleaner_categories |= MPM_CLEAN_WIN_TEMP; else app.cleaner_categories &= ~MPM_CLEAN_WIN_TEMP;
+    }
+    if (ImGui::Checkbox("Recycle Bin##clean_recycle", &recycle)) {
+        if (recycle) app.cleaner_categories |= MPM_CLEAN_RECYCLE_BIN; else app.cleaner_categories &= ~MPM_CLEAN_RECYCLE_BIN;
+    }
+    if (ImGui::Button("Scan and preview")) {
+        if (app.cleaner_categories == 0) ImGui::OpenPopup("Category required");
+        else start_cleaner_scan(app);
+    }
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopupModal("Category required", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Select at least one approved cleaning category.");
+        if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    bool running = false;
+    {
+        std::lock_guard<std::mutex> lock(app.fs_mutex);
+        running = app.fs_running && (app.fs_kind == 2 || app.fs_kind == 3);
+    }
+    if (running) {
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel operation")) app.fs_cancel.store(true, std::memory_order_relaxed);
+        if (worker_kind == 2) {
+            ImGui::Text("Scanning · %llu candidate files · %s",
+                        static_cast<unsigned long long>(progress.file_count),
+                        format_size(progress.total_bytes).c_str());
+        } else {
+            ImGui::Text("Cleaning · %llu removed · %llu skipped · %llu failed · %s recovered",
+                        static_cast<unsigned long long>(progress.deleted_files),
+                        static_cast<unsigned long long>(progress.skipped_count),
+                        static_cast<unsigned long long>(progress.failed_count),
+                        format_size(progress.reclaimed_bytes).c_str());
+        }
+        ImGui::ProgressBar(-1.0f, ImVec2(-1, 10), "");
+    }
+    if (worker_done && worker_kind == 2) {
+        if (worker_status == MPM_OK) ImGui::TextColored(ImVec4(0.35f, 0.82f, 0.65f, 1), "Preview ready");
+        else if (worker_status == MPM_ERR_CANCELLED) ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.35f, 1), "Preview cancelled");
+        else ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1), "Preview failed: %s", mpm_status_to_string(worker_status));
+    }
+    if (cleaner_ready && plan != nullptr) {
+        const auto &s = summary;
+        ImGui::Text("%llu candidate files · %s potential recovery · %llu skipped",
+                    static_cast<unsigned long long>(s.file_count), format_size(s.total_bytes).c_str(),
+                    static_cast<unsigned long long>(s.skipped_count));
+        ImGui::Text("%llu candidate folders · %llu candidate items",
+                    static_cast<unsigned long long>(s.folder_count),
+                    static_cast<unsigned long long>(plan->count));
+        if (s.recycle_bin_available) {
+            ImGui::Text("%llu Recycle Bin items · %s",
+                        static_cast<unsigned long long>(s.recycle_bin_items),
+                        format_size(s.recycle_bin_bytes).c_str());
+        }
+        if (s.was_truncated) ImGui::TextColored(ImVec4(1, 0.7f, 0.35f, 1), "Candidate limit reached; preview is truncated.");
+        if (plan->count == 0) {
+            ImGui::TextDisabled("No eligible temporary files or folders were found.");
+        }
+        if (ImGui::BeginTable("cleaner_preview", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
+                                                     ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
+                              ImVec2(-1, 260))) {
+            ImGui::TableSetupColumn("Candidate path", ImGuiTableColumnFlags_WidthStretch, 2.2f);
+            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 90);
+            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 110);
+            ImGui::TableHeadersRow();
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(plan->count));
+            while (clipper.Step()) for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const auto &c = plan->items[i];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(wide_to_utf8(c.path).c_str());
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(c.is_dir ? "Folder" : "File");
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(c.is_dir ? "—" : format_size(c.size_bytes).c_str());
+            }
+            ImGui::EndTable();
+        }
+        if (!cleaner_preview_reviewed) {
+            if (ImGui::Button("Preview candidates")) {
+                std::lock_guard<std::mutex> lock(app.fs_mutex);
+                app.cleaner_preview_reviewed = true;
+            }
+        } else {
+            if (ImGui::Button("Execute cleaning")) ImGui::OpenPopup("Confirm cleanup");
+        }
+        if (ImGui::BeginPopupModal("Confirm cleanup", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextWrapped("Delete the %llu previewed temporary files and empty folders? Personal folders and Downloads are never scanned.",
+                               static_cast<unsigned long long>(s.file_count));
+            ImGui::Text("Potential recovery: %s", format_size(s.total_bytes).c_str());
+            if (ImGui::Button("Confirm and clean", ImVec2(170, 0))) {
+                ImGui::CloseCurrentPopup(); start_cleaner_execute(app);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(100, 0))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
+    if (worker_done && worker_kind == 3) {
+        if (worker_status == MPM_OK) {
+            ImGui::TextColored(ImVec4(0.35f, 0.82f, 0.65f, 1), "Cleanup complete");
+        } else if (worker_status == MPM_ERR_CANCELLED) {
+            ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.35f, 1), "Cleanup cancelled");
+        } else {
+            ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1), "Cleanup failed: %s",
+                               mpm_status_to_string(worker_status));
+        }
+        ImGui::Text("Cleanup report: %llu files removed · %llu folders removed · %llu skipped · %llu failed · %s recovered",
+                    static_cast<unsigned long long>(summary.deleted_files),
+                    static_cast<unsigned long long>(summary.deleted_folders),
+                    static_cast<unsigned long long>(summary.skipped_count),
+                    static_cast<unsigned long long>(summary.failed_count),
+                    format_size(summary.reclaimed_bytes).c_str());
+        ImGui::Text("Recycle Bin: %s",
+                    summary.recycle_bin_emptied ? "emptied" : "not emptied");
     }
 }
 
@@ -570,9 +959,9 @@ const char *kPages[] = {"Overview", "System Monitor", "Storage Scanner", "Power 
 
 void draw_placeholder(int page) {
     const char *notes[] = {
-        "", "", "Drive capacity is connected. Recursive folder scan controls are not connected to this dashboard yet.",
+        "", "", "",
         "Power actions are not connected to this dashboard.",
-        "Cleanup preview and confirmation controls are not connected to this dashboard.",
+        "",
         "Adapter and diagnostics views are not connected to this dashboard.",
         "Battery status is shown on Overview; a detailed battery page is not connected yet.",
         "Read-only process, startup, and Windows Update inspection is not connected to this dashboard yet.",
@@ -666,6 +1055,7 @@ void draw_dashboard(AppState &app) {
     if (app.page == 0) draw_overview(app);
     else if (app.page == 1) draw_monitor_page(app);
     else if (app.page == 2) draw_storage_page(app);
+    else if (app.page == 4) draw_cleaner_page(app);
     else draw_placeholder(app.page);
     ImGui::EndChild();
     ImGui::End();
@@ -689,6 +1079,9 @@ LRESULT WINAPI window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
 }
 
 void shutdown(AppState &app, HINSTANCE instance) {
+    app.fs_cancel.store(true, std::memory_order_relaxed);
+    if (app.fs_worker.joinable()) app.fs_worker.join();
+    release_cleaner_plan(app);
     if (ImGui::GetCurrentContext() != nullptr) {
         ImGui_ImplDX11_Shutdown();
         ImGui_ImplWin32_Shutdown();

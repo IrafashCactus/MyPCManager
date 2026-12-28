@@ -4,7 +4,8 @@
  *
  * The function pointers intentionally remain volatile globals so the linker
  * must resolve representative C symbols from every public module header.
- * They are not invoked; the executable performs only harmless local setup.
+ * Runtime setup performs only harmless read-only volume, storage and cleaner
+ * preview operations; it never invokes cleaner execution or deletion.
  */
 
 #include "modules/battery.h"
@@ -43,9 +44,22 @@ MpmStatus (*volatile windows_error_symbol)(DWORD, wchar_t *, size_t) =
 int main() {
     MpmCpuSampler sampler{};
     wchar_t size_text[32]{};
+    MpmVolumeInfo volumes[32]{};
+    size_t volume_count = 0;
+    MpmStorageScanResult storage_result{};
+    MpmCleanupPlan cleaner_plan{};
+    wchar_t temp_path[1024]{};
+    DWORD temp_length = GetTempPathW(
+        static_cast<DWORD>(sizeof(temp_path) / sizeof(temp_path[0])), temp_path);
 
     mpm_monitor_init_cpu_sampler(&sampler);
     mpm_storage_format_size(0, size_text, sizeof(size_text) / sizeof(size_text[0]));
+    mpm_storage_list_volumes(volumes, 32, &volume_count);
+    if (temp_length > 0 && temp_length < sizeof(temp_path) / sizeof(temp_path[0])) {
+        mpm_storage_scan_folder(temp_path, nullptr, nullptr, nullptr, &storage_result);
+    }
+    mpm_cleaner_scan(MPM_CLEAN_USER_TEMP, nullptr, nullptr, nullptr, &cleaner_plan);
+    mpm_cleaner_plan_free(&cleaner_plan);
 
     return battery_query_symbol == nullptr || cleaner_preview_symbol == nullptr ||
                    logger_init_symbol == nullptr || startup_list_symbol == nullptr ||

@@ -11,6 +11,7 @@
 #include "common.h"
 #include "modules/battery.h"
 #include "modules/monitor.h"
+#include "modules/power.h"
 #include "modules/storage.h"
 
 /**
@@ -52,6 +53,22 @@ typedef struct MpmWindow {
     int scan_running;
     MpmStatus scan_final_status;
     MpmStorageScanResult scan_shared_result;
+
+    /* Power Management child controls & state */
+    HWND power_heading;
+    HWND power_shutdown_radio;
+    HWND power_restart_radio;
+    HWND power_delay_label;
+    HWND power_delay_edit;
+    HWND power_unit_combo;
+    HWND power_schedule_button;
+    HWND power_cancel_button;
+    HWND power_countdown_label;
+    HWND power_immediate_label;
+    HWND power_shutdown_now_button;
+    HWND power_restart_now_button;
+    HWND power_status_label;
+    MpmPowerSchedule power_schedule;
 } MpmWindow;
 
 /**

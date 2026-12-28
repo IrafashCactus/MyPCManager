@@ -12,6 +12,7 @@
 #include "modules/battery.h"
 #include "modules/cleaner.h"
 #include "modules/monitor.h"
+#include "modules/maintenance.h"
 #include "modules/network.h"
 #include "modules/power.h"
 #include "modules/storage.h"
@@ -23,7 +24,8 @@ typedef enum MpmViewId {
     MPM_VIEW_STORAGE = 0,
     MPM_VIEW_POWER,
     MPM_VIEW_CLEANER,
-    MPM_VIEW_NETWORK
+    MPM_VIEW_NETWORK,
+    MPM_VIEW_STARTUP
 } MpmViewId;
 
 /**
@@ -44,6 +46,7 @@ typedef struct MpmWindow {
     HWND tab_power_button;
     HWND tab_cleaner_button;
     HWND tab_network_button;
+    HWND tab_startup_button;
 
     /* System Monitor state */
     MpmCpuSampler cpu_sampler;
@@ -126,6 +129,13 @@ typedef struct MpmWindow {
     HWND net_status_label;
     HWND net_results_edit;
     int net_adapters_loaded;
+
+    /* Read-only Startup Applications panel */
+    HWND startup_heading;
+    HWND startup_refresh_button;
+    HWND startup_status_label;
+    HWND startup_entries_edit;
+    int startup_entries_loaded;
 
     CRITICAL_SECTION net_cs;
     int net_cs_ready;

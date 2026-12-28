@@ -17,7 +17,7 @@
 typedef struct MpmStartupEntry {
     wchar_t name[128];
     wchar_t command[512];
-    int is_enabled;
+    int is_enabled; /* 1 = discovered in a startup source; no approval state read. */
 } MpmStartupEntry;
 
 /**
@@ -26,7 +26,9 @@ typedef struct MpmStartupEntry {
  * @param entries Caller-allocated array receiving startup entries.
  * @param capacity Maximum number of entries that fit in entries.
  * @param out_count Output receiving the number of entries written.
- * @return MPM_OK on success, or MPM_ERR_NOT_IMPLEMENTED until implemented.
+ * @return MPM_OK with entries found in accessible sources, or
+ *         MPM_ERR_INVALID_ARG on bad parameters. Missing/inaccessible sources
+ *         are skipped.
  */
 MpmStatus mpm_maintenance_list_startup_apps(MpmStartupEntry *entries,
                                             size_t capacity,

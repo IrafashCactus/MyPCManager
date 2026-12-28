@@ -17,7 +17,7 @@
 #define MPM_MONITOR_INTERVAL_MS    1000
 #define MPM_BYTES_PER_GIB          (1024.0 * 1024.0 * 1024.0)
 #define MPM_WINDOW_PADDING_PX      20
-#define MPM_MONITOR_AREA_HEIGHT    130
+#define MPM_MONITOR_AREA_HEIGHT    150
 #define MPM_TAB_BAR_HEIGHT         30
 #define MPM_MAX_DRIVES_DISPLAY     32
 
@@ -25,6 +25,7 @@
 #define MPM_ID_TAB_POWER           902
 #define MPM_ID_TAB_CLEANER         903
 #define MPM_ID_TAB_NETWORK         904
+#define MPM_ID_TAB_STARTUP         905
 
 #define MPM_ID_STORAGE_BROWSE      1001
 #define MPM_ID_STORAGE_SCAN        1002
@@ -50,6 +51,8 @@
 #define MPM_ID_NET_PING            4002
 #define MPM_ID_NET_DNS             4003
 #define MPM_ID_NET_FLUSH           4004
+
+#define MPM_ID_STARTUP_REFRESH     5001
 
 #define MPM_WM_SCAN_PROGRESS       (WM_APP + 1)
 #define MPM_WM_SCAN_DONE           (WM_APP + 2)
@@ -100,6 +103,7 @@ static void mpm_window_update_view_visibility(MpmWindow *window) {
     int show_power = (window->active_view == MPM_VIEW_POWER);
     int show_cleaner = (window->active_view == MPM_VIEW_CLEANER);
     int show_network = (window->active_view == MPM_VIEW_NETWORK);
+    int show_startup = (window->active_view == MPM_VIEW_STARTUP);
 
     if (window->tab_storage_button != NULL) {
         EnableWindow(window->tab_storage_button, !show_storage);
@@ -112,6 +116,9 @@ static void mpm_window_update_view_visibility(MpmWindow *window) {
     }
     if (window->tab_network_button != NULL) {
         EnableWindow(window->tab_network_button, !show_network);
+    }
+    if (window->tab_startup_button != NULL) {
+        EnableWindow(window->tab_startup_button, !show_startup);
     }
 
     /* Storage panel */
@@ -163,6 +170,12 @@ static void mpm_window_update_view_visibility(MpmWindow *window) {
     mpm_show_ctrl(window->net_flush_button, show_network);
     mpm_show_ctrl(window->net_status_label, show_network);
     mpm_show_ctrl(window->net_results_edit, show_network);
+
+    /* Startup applications panel */
+    mpm_show_ctrl(window->startup_heading, show_startup);
+    mpm_show_ctrl(window->startup_refresh_button, show_startup);
+    mpm_show_ctrl(window->startup_status_label, show_startup);
+    mpm_show_ctrl(window->startup_entries_edit, show_startup);
 }
 
 static int mpm_panel_top_y(void) {
@@ -190,6 +203,7 @@ static void mpm_window_format_metrics(const MpmWindow *window,
     wchar_t ram_line[160];
     wchar_t disk_line[192];
     wchar_t battery_line[192];
+    wchar_t battery_health_line[192];
     const wchar_t *refresh_note;
 
     if (window == NULL || buffer == NULL || buffer_len == 0) {
@@ -289,6 +303,24 @@ static void mpm_window_format_metrics(const MpmWindow *window,
         }
     }
 
+    if (window->battery_status == MPM_OK && window->battery.is_present &&
+        window->battery.capacity_valid &&
+        window->battery.design_capacity_mwh > 0) {
+        double health_percent =
+            100.0 * (double)window->battery.full_charge_capacity_mwh /
+            (double)window->battery.design_capacity_mwh;
+        swprintf(battery_health_line,
+                 sizeof(battery_health_line) / sizeof(battery_health_line[0]),
+                 L"Battery health estimate: %.0f%% (full charge %.1f / design %.1f Wh)",
+                 health_percent,
+                 (double)window->battery.full_charge_capacity_mwh / 1000.0,
+                 (double)window->battery.design_capacity_mwh / 1000.0);
+    } else {
+        swprintf(battery_health_line,
+                 sizeof(battery_health_line) / sizeof(battery_health_line[0]),
+                 L"Battery health estimate: Unavailable");
+    }
+
     refresh_note = window->timer_active
         ? L"Updates automatically every 1 second."
         : L"Warning: Auto-refresh timer could not be started.";
@@ -301,11 +333,13 @@ static void mpm_window_format_metrics(const MpmWindow *window,
              L"%ls\r\n"
              L"%ls\r\n"
              L"%ls\r\n"
+             L"%ls\r\n"
              L"%ls",
              cpu_line,
              ram_line,
              disk_line,
              battery_line,
+             battery_health_line,
              refresh_note);
 }
 
@@ -366,6 +400,9 @@ static void mpm_window_layout_tabs(MpmWindow *window) {
     if (window->tab_network_button != NULL) {
         MoveWindow(window->tab_network_button, pad + (tab_w + gap) * 3, y, tab_w, MPM_TAB_BAR_HEIGHT - 2, TRUE);
     }
+    if (window->tab_startup_button != NULL) {
+        MoveWindow(window->tab_startup_button, pad + (tab_w + gap) * 4, y, tab_w, MPM_TAB_BAR_HEIGHT - 2, TRUE);
+    }
 }
 
 static void mpm_window_create_tabs(HWND hwnd, MpmWindow *window) {
@@ -395,10 +432,17 @@ static void mpm_window_create_tabs(HWND hwnd, MpmWindow *window) {
         0, 0, 0, 0,
         hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_NETWORK, window->instance, NULL);
 
+    window->tab_startup_button = CreateWindowExW(
+        0, L"BUTTON", L"Startup Apps",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_STARTUP, window->instance, NULL);
+
     mpm_window_apply_font(window->tab_storage_button, font);
     mpm_window_apply_font(window->tab_power_button, font);
     mpm_window_apply_font(window->tab_cleaner_button, font);
     mpm_window_apply_font(window->tab_network_button, font);
+    mpm_window_apply_font(window->tab_startup_button, font);
     mpm_window_layout_tabs(window);
 }
 
@@ -2027,6 +2071,134 @@ static void mpm_window_create_net_controls(HWND hwnd, MpmWindow *window) {
     mpm_window_layout_net_controls(window, client.right, client.bottom);
 }
 
+#define MPM_STARTUP_DISPLAY_CAP 128
+
+static void mpm_window_populate_startup_apps(MpmWindow *window) {
+    MpmStartupEntry *entries;
+    wchar_t *text;
+    size_t count = 0;
+    size_t i;
+    const size_t text_cap = MPM_STARTUP_DISPLAY_CAP * 720u;
+    MpmStatus status;
+
+    if (window == NULL || window->startup_entries_edit == NULL) {
+        return;
+    }
+
+    entries = (MpmStartupEntry *)calloc(MPM_STARTUP_DISPLAY_CAP,
+                                        sizeof(*entries));
+    text = (wchar_t *)calloc(text_cap, sizeof(*text));
+    if (entries == NULL || text == NULL) {
+        free(entries);
+        free(text);
+        SetWindowTextW(window->startup_status_label,
+                       L"Not enough memory to load startup entries.");
+        return;
+    }
+
+    status = mpm_maintenance_list_startup_apps(entries,
+                                               MPM_STARTUP_DISPLAY_CAP,
+                                               &count);
+    if (status != MPM_OK) {
+        SetWindowTextW(window->startup_status_label,
+                       L"Could not read startup entries.");
+        SetWindowTextW(window->startup_entries_edit, L"");
+        free(entries);
+        free(text);
+        return;
+    }
+
+    if (count == 0) {
+        wcscpy(text, L"No startup entries were found in the supported locations.");
+    } else {
+        for (i = 0; i < count; ++i) {
+            wchar_t line[720];
+            swprintf(line,
+                     sizeof(line) / sizeof(line[0]),
+                     L"%ls\r\n  %ls\r\n\r\n",
+                     entries[i].name,
+                     entries[i].command);
+            append_wstr(text, text_cap, line);
+        }
+    }
+
+    SetWindowTextW(window->startup_entries_edit, text);
+    if (count == MPM_STARTUP_DISPLAY_CAP) {
+        SetWindowTextW(window->startup_status_label,
+                       L"Showing the first 128 entries.");
+    } else {
+        wchar_t status_text[96];
+        swprintf(status_text,
+                 sizeof(status_text) / sizeof(status_text[0]),
+                 L"Found %zu startup item(s).",
+                 count);
+        SetWindowTextW(window->startup_status_label, status_text);
+    }
+
+    window->startup_entries_loaded = 1;
+    free(entries);
+    free(text);
+}
+
+static void mpm_window_layout_startup_controls(MpmWindow *window,
+                                               int client_width,
+                                               int client_height) {
+    int pad = MPM_WINDOW_PADDING_PX;
+    int inner_w = client_width - pad * 2;
+    int y = mpm_panel_top_y();
+    int list_h;
+
+    if (inner_w < 300) {
+        inner_w = 300;
+    }
+
+    MoveWindow(window->startup_heading, pad, y, inner_w, 22, TRUE);
+    y += 28;
+    MoveWindow(window->startup_refresh_button, pad, y, 120, 26, TRUE);
+    MoveWindow(window->startup_status_label, pad + 132, y + 4, inner_w - 132, 20, TRUE);
+    y += 36;
+
+    list_h = client_height - y - pad;
+    if (list_h < 80) {
+        list_h = 80;
+    }
+    MoveWindow(window->startup_entries_edit, pad, y, inner_w, list_h, TRUE);
+}
+
+static void mpm_window_create_startup_controls(HWND hwnd, MpmWindow *window) {
+    HGDIOBJ font = GetStockObject(DEFAULT_GUI_FONT);
+    RECT client;
+
+    window->startup_heading = CreateWindowExW(
+        0, L"STATIC", L"Startup Applications (read-only)",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+    window->startup_refresh_button = CreateWindowExW(
+        0, L"BUTTON", L"Refresh List",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_STARTUP_REFRESH, window->instance, NULL);
+    window->startup_status_label = CreateWindowExW(
+        0, L"STATIC", L"Entries are read from startup registry keys and folders.",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+    window->startup_entries_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    mpm_window_apply_font(window->startup_heading, font);
+    mpm_window_apply_font(window->startup_refresh_button, font);
+    mpm_window_apply_font(window->startup_status_label, font);
+    mpm_window_apply_font(window->startup_entries_edit, font);
+
+    GetClientRect(hwnd, &client);
+    mpm_window_layout_startup_controls(window, client.right, client.bottom);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Window procedure & lifecycle                                               */
 /* -------------------------------------------------------------------------- */
@@ -2074,6 +2246,7 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 mpm_window_create_power_controls(hwnd, window);
                 mpm_window_create_cleaner_controls(hwnd, window);
                 mpm_window_create_net_controls(hwnd, window);
+                mpm_window_create_startup_controls(hwnd, window);
                 mpm_window_update_view_visibility(window);
             }
             return 0;
@@ -2087,6 +2260,7 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 mpm_window_layout_power_controls(window, cw);
                 mpm_window_layout_cleaner_controls(window, cw, ch);
                 mpm_window_layout_net_controls(window, cw, ch);
+                mpm_window_layout_startup_controls(window, cw, ch);
             }
             return 0;
 
@@ -2110,6 +2284,13 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                         mpm_window_update_view_visibility(window);
                         if (!window->net_adapters_loaded) {
                             mpm_window_populate_adapters(window);
+                        }
+                        return 0;
+                    case MPM_ID_TAB_STARTUP:
+                        window->active_view = MPM_VIEW_STARTUP;
+                        mpm_window_update_view_visibility(window);
+                        if (!window->startup_entries_loaded) {
+                            mpm_window_populate_startup_apps(window);
                         }
                         return 0;
                     case MPM_ID_STORAGE_BROWSE:
@@ -2158,6 +2339,10 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                         return 0;
                     case MPM_ID_NET_FLUSH:
                         mpm_window_handle_flush_dns(window);
+                        return 0;
+                    case MPM_ID_STARTUP_REFRESH:
+                        window->startup_entries_loaded = 0;
+                        mpm_window_populate_startup_apps(window);
                         return 0;
                     default:
                         break;

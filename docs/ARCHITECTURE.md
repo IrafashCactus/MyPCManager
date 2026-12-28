@@ -55,9 +55,9 @@ This document describes the current architecture of **My PC Manager** and the co
 | `cleaner` | `include/modules/cleaner.h` | Performs read-only preview scans of safe temp directories and executes deletion only after explicit confirmation. |
 | `storage` | `include/modules/storage.h` | Enumerates logical drives and queries total/free space. |
 | `monitor` | `include/modules/monitor.h` | Samples CPU, RAM, and disk usage without heavy background polling. |
-| `battery` | `include/modules/battery.h` | Reads battery presence, charging state, and charge percentage. Capacity health metrics are not implemented. |
+| `battery` | `include/modules/battery.h` | Reads battery presence, charge state, charge percentage, and design/full-charge capacity when exposed by the device. |
 | `network` | `include/modules/network.h` | Lists adapters, tests IPv4 connectivity and DNS resolution, and flushes the DNS cache. |
-| `maintenance` | `include/modules/maintenance.h` | Startup application listing is declared but currently returns `MPM_ERR_NOT_IMPLEMENTED`. |
+| `maintenance` | `include/modules/maintenance.h` | Lists Run/RunOnce registry entries and user/common Startup folder contents without modifying them. |
 | `logger` | `include/modules/logger.h` | Records structured maintenance events to a runtime-resolved, size-bounded log file. |
 | `windows_utils` | `include/platform/windows_utils.h` | Centralizes reusable Win32 helpers such as `FormatMessageW` error formatting. |
 
@@ -72,7 +72,7 @@ This document describes the current architecture of **My PC Manager** and the co
 
 - **Unicode throughout:** Compiled with `-DUNICODE -D_UNICODE`, using wide-character (`W`) Win32 APIs and `wWinMain` (`-municode`).
 - **Lean headers:** Compiled with `-DWIN32_LEAN_AND_MEAN` and `-D_WIN32_WINNT=0x0A00` (Windows 10/11 target).
-- **Native system libraries:** The Makefile links the Windows libraries used by the current UI and modules, including `shell32`, `iphlpapi`, `ws2_32`, and `dnsapi`, with `-static-libgcc`.
+- **Native system libraries:** The Makefile links the Windows libraries used by the current UI and modules, including `shell32`, `setupapi`, `iphlpapi`, `ws2_32`, and `dnsapi`, with `-static-libgcc`.
 - **Dynamic paths only:** Future file and log operations must resolve paths at runtime (`GetTempPathW`, `SHGetKnownFolderPath`) rather than hardcoding drive letters or usernames.
 
 ## Coding Conventions

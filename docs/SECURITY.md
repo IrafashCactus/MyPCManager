@@ -4,7 +4,7 @@ My PC Manager performs maintenance operations that can affect system availabilit
 
 ## 1. Least Privilege & Elevation Policy
 
-- **Default non-admin execution:** The application is designed to launch and perform read-only inspection (storage, CPU/RAM monitoring, battery status, and temp-file preview) without administrator privileges. Startup listing is not implemented yet.
+- **Default non-admin execution:** The application is designed to launch and perform read-only inspection (storage, CPU/RAM monitoring, battery status, startup listing, and temp-file preview) without administrator privileges.
 - **No blanket UAC manifest:** Do not require `requireAdministrator` for the main executable.
 - **Targeted elevation only:** When a specific future operation genuinely requires administrator rights (for example, certain system-wide maintenance or network changes), request elevation strictly for that action and clearly inform the user beforehand.
 - **Graceful denial handling:** If elevation is declined or unavailable, return `MPM_ERR_ACCESS_DENIED` and leave system state unchanged.

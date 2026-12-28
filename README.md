@@ -2,7 +2,7 @@
 
 A lightweight, native Windows desktop utility written in **C11** using the **Win32 API**.
 
-> **Status:** Early working application. The current UI includes system monitoring, storage scans, temporary-file cleanup, power management, and network tools. Startup-app inspection and battery health reporting are not implemented yet.
+> **Status:** Early working application with system monitoring, storage scans, temporary-file cleanup, power management, network tools, and read-only startup-app inspection.
 
 ## Objectives
 
@@ -38,7 +38,7 @@ MyPCManager/
 │   │   ├── monitor.c                # CPU, RAM, and disk usage sampling
 │   │   ├── battery.c                # Battery presence, AC state, and charge status
 │   │   ├── network.c                # Network diagnostics and DNS helpers
-│   │   ├── maintenance.c            # Startup app inspection (stub)
+│   │   ├── maintenance.c            # Read-only startup app inspection
 │   │   └── logger.c                 # Activity logging and history
 │   └── platform/
 │       └── windows/
@@ -99,11 +99,12 @@ To run the built executable from WSL on Windows:
 - **Power management:** Confirmed shutdown/restart scheduling, immediate actions, and cancellation.
 - **Storage:** Drive capacity listing and read-only folder scans with largest-file summaries.
 - **Cleanup:** Preview and confirmed cleanup for selected temporary locations and the Recycle Bin.
-- **Monitoring:** CPU, memory, system-drive, and basic battery status.
+- **Monitoring:** CPU, memory, system-drive, battery charge, and battery capacity health estimate when reported by the device.
 - **Network:** Adapter details, user-requested ICMP and DNS checks, and confirmed DNS cache flushing.
+- **Startup apps:** Read-only listing from Run/RunOnce registry keys and user/common Startup folders.
 - **Logging:** Local activity summaries with a bounded log file.
 
-Startup-app inspection and battery capacity/health reporting remain planned.
+Battery capacity health is unavailable on devices that do not expose design and full-charge capacity through Windows.
 
 ## License
 

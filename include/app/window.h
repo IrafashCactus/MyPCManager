@@ -9,6 +9,8 @@
 #include <windows.h>
 
 #include "common.h"
+#include "modules/battery.h"
+#include "modules/monitor.h"
 
 /**
  * @brief Holds state for the application's main Win32 window.
@@ -20,6 +22,13 @@ typedef struct MpmWindow {
     int width;
     int height;
     int is_registered;
+    int timer_active;
+
+    MpmCpuSampler cpu_sampler;
+    MpmSystemSnapshot snapshot;
+    MpmBatteryInfo battery;
+    MpmStatus monitor_status;
+    MpmStatus battery_status;
 } MpmWindow;
 
 /**

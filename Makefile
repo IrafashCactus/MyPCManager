@@ -93,6 +93,12 @@ RESOURCE_OBJ := $(OBJ_DIR)/resources/app_res.o
 OBJS := $(C_OBJS) $(CXX_OBJS) $(RESOURCE_OBJ)
 DEPS := $(OBJS:.o=.d)
 
+ifeq ($(BUILD_MODE),debug)
+    RESOURCE_CPPFLAGS := -DMPM_DEBUG
+else
+    RESOURCE_CPPFLAGS :=
+endif
+
 .PHONY: all debug release interop-check unit-check integration-check test clean help
 
 all: $(BUILD_MODE)
@@ -154,7 +160,7 @@ $(OBJ_DIR)/%.o: %.cpp
 $(RESOURCE_OBJ): resources/app.rc assets/shine_cactus_app.ico assets/shine_cactus_app.jpeg \
 		assets/shine_cactus_logo.jpeg assets/shine_cactus_wordmark.jpeg include/gui/resource.h
 	@mkdir -p $(dir $@)
-	$(WINDRES) -Iinclude -i $< -O coff -o $@
+	$(WINDRES) $(RESOURCE_CPPFLAGS) -Iinclude -i $< -O coff -o $@
 
 clean:
 	rm -rf $(BUILD_DIR)/obj $(TARGET)

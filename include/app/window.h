@@ -130,12 +130,27 @@ typedef struct MpmWindow {
     HWND net_results_edit;
     int net_adapters_loaded;
 
-    /* Read-only Startup Applications panel */
+    /* Read-only Windows Maintenance panel */
+    HWND processes_heading;
+    HWND processes_refresh_button;
+    HWND processes_status_label;
+    HWND processes_edit;
+    MpmProcessInfo *process_entries;
+    size_t process_entry_count;
+    MpmStatus process_final_status;
+    HANDLE process_thread;
+    int process_refresh_running;
+
     HWND startup_heading;
     HWND startup_refresh_button;
     HWND startup_status_label;
     HWND startup_entries_edit;
     int startup_entries_loaded;
+
+    HWND update_heading;
+    HWND update_refresh_button;
+    HWND update_status_edit;
+    int update_status_loaded;
 
     CRITICAL_SECTION net_cs;
     int net_cs_ready;

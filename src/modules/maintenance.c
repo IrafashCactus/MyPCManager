@@ -7,6 +7,8 @@
 
 #include <windows.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
+#include <psapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,21 +32,10 @@ static void copy_text(wchar_t *dst, size_t cap, const wchar_t *src) {
     dst[len] = L'\0';
 }
 
-static void make_display_name(wchar_t *dst,
-                              size_t cap,
-                              const wchar_t *scope,
-                              const wchar_t *name) {
-    if (cap == 0) {
-        return;
-    }
-    swprintf(dst, cap, L"%ls%ls", scope, name);
-    dst[cap - 1] = L'\0';
-}
-
 static int add_entry(MpmStartupEntry *entries,
                      size_t capacity,
                      size_t *count,
-                     const wchar_t *scope,
+                     const wchar_t *source,
                      const wchar_t *name,
                      const wchar_t *command) {
     MpmStartupEntry *entry;
@@ -54,14 +45,16 @@ static int add_entry(MpmStartupEntry *entries,
     }
 
     entry = &entries[*count];
-    make_display_name(entry->name,
-                      sizeof(entry->name) / sizeof(entry->name[0]),
-                      scope,
-                      name);
+    copy_text(entry->name,
+              sizeof(entry->name) / sizeof(entry->name[0]),
+              name);
     copy_text(entry->command,
               sizeof(entry->command) / sizeof(entry->command[0]),
               command);
-    entry->is_enabled = 1;
+    copy_text(entry->source,
+              sizeof(entry->source) / sizeof(entry->source[0]),
+              source);
+    entry->is_enabled = -1;
     ++(*count);
     return 1;
 }
@@ -69,6 +62,7 @@ static int add_entry(MpmStartupEntry *entries,
 static void enumerate_run_key(HKEY hive,
                               const wchar_t *key_path,
                               const wchar_t *scope,
+                              REGSAM registry_view,
                               MpmStartupEntry *entries,
                               size_t capacity,
                               size_t *count) {
@@ -80,7 +74,7 @@ static void enumerate_run_key(HKEY hive,
         RegOpenKeyExW(hive,
                       key_path,
                       0,
-                      KEY_QUERY_VALUE | KEY_WOW64_64KEY,
+                      KEY_QUERY_VALUE | registry_view,
                       &key) != ERROR_SUCCESS) {
         return;
     }
@@ -198,24 +192,42 @@ MpmStatus mpm_maintenance_list_startup_apps(MpmStartupEntry *entries,
     enumerate_run_key(HKEY_CURRENT_USER,
                       L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                       L"User Run: ",
+                      KEY_WOW64_64KEY,
                       entries,
                       capacity,
                       &count);
     enumerate_run_key(HKEY_LOCAL_MACHINE,
                       L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                       L"System Run: ",
+                      KEY_WOW64_64KEY,
+                      entries,
+                      capacity,
+                      &count);
+    enumerate_run_key(HKEY_LOCAL_MACHINE,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      L"System Run (32-bit): ",
+                      KEY_WOW64_32KEY,
                       entries,
                       capacity,
                       &count);
     enumerate_run_key(HKEY_CURRENT_USER,
                       L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
                       L"User RunOnce: ",
+                      KEY_WOW64_64KEY,
                       entries,
                       capacity,
                       &count);
     enumerate_run_key(HKEY_LOCAL_MACHINE,
                       L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
                       L"System RunOnce: ",
+                      KEY_WOW64_64KEY,
+                      entries,
+                      capacity,
+                      &count);
+    enumerate_run_key(HKEY_LOCAL_MACHINE,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+                      L"System RunOnce (32-bit): ",
+                      KEY_WOW64_32KEY,
                       entries,
                       capacity,
                       &count);
@@ -232,5 +244,135 @@ MpmStatus mpm_maintenance_list_startup_apps(MpmStartupEntry *entries,
                              &count);
 
     *out_count = count;
+    return MPM_OK;
+}
+
+MpmStatus mpm_maintenance_list_processes(MpmProcessInfo *entries,
+                                         size_t capacity,
+                                         size_t *out_count) {
+    HANDLE snapshot;
+    PROCESSENTRY32W process;
+    size_t count = 0;
+
+    if (entries == NULL || out_count == NULL || capacity == 0) {
+        return MPM_ERR_INVALID_ARG;
+    }
+    *out_count = 0;
+
+    snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return MPM_ERR_SYSTEM;
+    }
+
+    memset(&process, 0, sizeof(process));
+    process.dwSize = sizeof(process);
+    if (!Process32FirstW(snapshot, &process)) {
+        CloseHandle(snapshot);
+        return MPM_ERR_SYSTEM;
+    }
+
+    do {
+        MpmProcessInfo *entry;
+        HANDLE process_handle;
+
+        if (count >= capacity) {
+            break;
+        }
+
+        entry = &entries[count++];
+        memset(entry, 0, sizeof(*entry));
+        copy_text(entry->name,
+                  sizeof(entry->name) / sizeof(entry->name[0]),
+                  process.szExeFile);
+        entry->process_id = process.th32ProcessID;
+
+        process_handle = OpenProcess(PROCESS_QUERY_INFORMATION,
+                                     FALSE,
+                                     process.th32ProcessID);
+        if (process_handle != NULL) {
+            DWORD path_chars =
+                (DWORD)(sizeof(entry->executable_path) /
+                        sizeof(entry->executable_path[0]));
+            DWORD exit_code = 0;
+            PROCESS_MEMORY_COUNTERS_EX memory;
+
+            if (QueryFullProcessImageNameW(process_handle,
+                                           0,
+                                           entry->executable_path,
+                                           &path_chars)) {
+                entry->path_valid = 1;
+            }
+
+            memset(&memory, 0, sizeof(memory));
+            memory.cb = sizeof(memory);
+            if (GetProcessMemoryInfo(process_handle,
+                                     (PPROCESS_MEMORY_COUNTERS)&memory,
+                                     sizeof(memory))) {
+                entry->working_set_bytes = (uint64_t)memory.WorkingSetSize;
+                entry->memory_valid = 1;
+            }
+
+            if (GetExitCodeProcess(process_handle, &exit_code)) {
+                entry->status_valid = 1;
+                entry->is_running = (exit_code == STILL_ACTIVE);
+            }
+            CloseHandle(process_handle);
+        }
+    } while (count < capacity && Process32NextW(snapshot, &process));
+
+    CloseHandle(snapshot);
+    *out_count = count;
+    return MPM_OK;
+}
+
+static void query_service(SC_HANDLE manager,
+                          const wchar_t *service_name,
+                          MpmServiceInfo *info) {
+    SC_HANDLE service;
+    SERVICE_STATUS_PROCESS status;
+    DWORD bytes_needed = 0;
+
+    memset(info, 0, sizeof(*info));
+    info->exists = -1;
+    service = OpenServiceW(manager, service_name, SERVICE_QUERY_STATUS);
+    if (service == NULL) {
+        if (GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) {
+            info->exists = 0;
+        }
+        return;
+    }
+
+    info->exists = 1;
+    if (QueryServiceStatusEx(service,
+                             SC_STATUS_PROCESS_INFO,
+                             (LPBYTE)&status,
+                             sizeof(status),
+                             &bytes_needed)) {
+        info->status_valid = 1;
+        info->state = status.dwCurrentState;
+    }
+    CloseServiceHandle(service);
+}
+
+MpmStatus mpm_maintenance_get_windows_update_info(MpmWindowsUpdateInfo *info) {
+    SC_HANDLE manager;
+
+    if (info == NULL) {
+        return MPM_ERR_INVALID_ARG;
+    }
+    memset(info, 0, sizeof(*info));
+
+    manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (manager == NULL) {
+        info->windows_update.exists = -1;
+        info->update_orchestrator.exists = -1;
+        info->background_transfer.exists = -1;
+        return MPM_ERR_SYSTEM;
+    }
+
+    query_service(manager, L"wuauserv", &info->windows_update);
+    query_service(manager, L"UsoSvc", &info->update_orchestrator);
+    query_service(manager, L"BITS", &info->background_transfer);
+    CloseServiceHandle(manager);
     return MPM_OK;
 }

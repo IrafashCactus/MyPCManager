@@ -2,7 +2,7 @@
 
 A lightweight, native Windows desktop utility written in **C11** using the **Win32 API**.
 
-> **Status:** Early working application with system monitoring, storage scans, temporary-file cleanup, power management, network tools, and read-only startup-app inspection.
+> **Status:** Early working application with system monitoring, storage scans, temporary-file cleanup, power management, network tools, and read-only Windows maintenance inspection.
 
 ## Objectives
 
@@ -101,10 +101,10 @@ To run the built executable from WSL on Windows:
 - **Cleanup:** Preview and confirmed cleanup for selected temporary locations and the Recycle Bin.
 - **Monitoring:** CPU, memory, system-drive, battery charge, and battery capacity health estimate when reported by the device.
 - **Network:** Adapter details, user-requested ICMP and DNS checks, and confirmed DNS cache flushing.
-- **Startup apps:** Read-only listing from Run/RunOnce registry keys and user/common Startup folders.
+- **Windows maintenance:** Manually refreshed process snapshots, read-only startup entries, and a limited Windows Update service-status overview.
 - **Logging:** Local activity summaries with a bounded log file.
 
-Battery capacity health is unavailable on devices that do not expose design and full-charge capacity through Windows.
+Battery capacity health is unavailable on devices that do not expose design and full-charge capacity through Windows. The Windows Update panel reports service state only; it does not determine update history or whether the system is up to date.
 
 ## License
 

@@ -57,7 +57,7 @@ This document describes the current architecture of **My PC Manager** and the co
 | `monitor` | `include/modules/monitor.h` | Samples CPU, RAM, and disk usage without heavy background polling. |
 | `battery` | `include/modules/battery.h` | Reads battery presence, charge state, charge percentage, and design/full-charge capacity when exposed by the device. |
 | `network` | `include/modules/network.h` | Lists adapters, tests IPv4 connectivity and DNS resolution, and flushes the DNS cache. |
-| `maintenance` | `include/modules/maintenance.h` | Lists Run/RunOnce registry entries and user/common Startup folder contents without modifying them. |
+| `maintenance` | `include/modules/maintenance.h` | Enumerates a point-in-time process list, lists Run/RunOnce and Startup folder entries, and reads status for Windows Update-related services. |
 | `logger` | `include/modules/logger.h` | Records structured maintenance events to a runtime-resolved, size-bounded log file. |
 | `windows_utils` | `include/platform/windows_utils.h` | Centralizes reusable Win32 helpers such as `FormatMessageW` error formatting. |
 
@@ -74,6 +74,7 @@ This document describes the current architecture of **My PC Manager** and the co
 - **Lean headers:** Compiled with `-DWIN32_LEAN_AND_MEAN` and `-D_WIN32_WINNT=0x0A00` (Windows 10/11 target).
 - **Native system libraries:** The Makefile links the Windows libraries used by the current UI and modules, including `shell32`, `setupapi`, `iphlpapi`, `ws2_32`, and `dnsapi`, with `-static-libgcc`.
 - **Dynamic paths only:** Future file and log operations must resolve paths at runtime (`GetTempPathW`, `SHGetKnownFolderPath`) rather than hardcoding drive letters or usernames.
+- **Maintenance inspection:** Process details are queried with limited process rights; inaccessible path and memory fields are marked unavailable. Update reporting is limited to service status and makes no update-compliance claim.
 
 ## Coding Conventions
 

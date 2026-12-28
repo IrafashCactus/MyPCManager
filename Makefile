@@ -28,7 +28,7 @@ CPPFLAGS    := -Iinclude \
 
 CFLAGS      := -std=c11 -Wall -Wextra -Wpedantic $(MODE_CFLAGS) -MMD -MP
 LDFLAGS     := -mwindows -municode -static-libgcc $(MODE_LDFLAGS)
-LDLIBS      := -luser32 -lkernel32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -liphlpapi -lws2_32 -ldnsapi -lsetupapi
+LDLIBS      := -luser32 -lkernel32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -liphlpapi -lws2_32 -ldnsapi -lsetupapi -lpsapi
 
 SRCS := src/main.c \
         src/app/application.c \

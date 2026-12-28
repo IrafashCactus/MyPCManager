@@ -53,12 +53,15 @@
 #define MPM_ID_NET_FLUSH           4004
 
 #define MPM_ID_STARTUP_REFRESH     5001
+#define MPM_ID_PROCESS_REFRESH     5002
+#define MPM_ID_UPDATE_REFRESH      5003
 
 #define MPM_WM_SCAN_PROGRESS       (WM_APP + 1)
 #define MPM_WM_SCAN_DONE           (WM_APP + 2)
 #define MPM_WM_CLEANER_PROGRESS    (WM_APP + 3)
 #define MPM_WM_CLEANER_DONE        (WM_APP + 4)
 #define MPM_WM_NET_DONE            (WM_APP + 5)
+#define MPM_WM_PROCESS_DONE        (WM_APP + 6)
 
 static const wchar_t *const MPM_WINDOW_CLASS_NAME = L"MyPCManagerMainWindow";
 
@@ -172,10 +175,17 @@ static void mpm_window_update_view_visibility(MpmWindow *window) {
     mpm_show_ctrl(window->net_results_edit, show_network);
 
     /* Startup applications panel */
+    mpm_show_ctrl(window->processes_heading, show_startup);
+    mpm_show_ctrl(window->processes_refresh_button, show_startup);
+    mpm_show_ctrl(window->processes_status_label, show_startup);
+    mpm_show_ctrl(window->processes_edit, show_startup);
     mpm_show_ctrl(window->startup_heading, show_startup);
     mpm_show_ctrl(window->startup_refresh_button, show_startup);
     mpm_show_ctrl(window->startup_status_label, show_startup);
     mpm_show_ctrl(window->startup_entries_edit, show_startup);
+    mpm_show_ctrl(window->update_heading, show_startup);
+    mpm_show_ctrl(window->update_refresh_button, show_startup);
+    mpm_show_ctrl(window->update_status_edit, show_startup);
 }
 
 static int mpm_panel_top_y(void) {
@@ -433,7 +443,7 @@ static void mpm_window_create_tabs(HWND hwnd, MpmWindow *window) {
         hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_NETWORK, window->instance, NULL);
 
     window->tab_startup_button = CreateWindowExW(
-        0, L"BUTTON", L"Startup Apps",
+        0, L"BUTTON", L"Windows Maintenance",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
         0, 0, 0, 0,
         hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_STARTUP, window->instance, NULL);
@@ -2072,13 +2082,14 @@ static void mpm_window_create_net_controls(HWND hwnd, MpmWindow *window) {
 }
 
 #define MPM_STARTUP_DISPLAY_CAP 128
+#define MPM_PROCESS_DISPLAY_CAP 2048
 
 static void mpm_window_populate_startup_apps(MpmWindow *window) {
     MpmStartupEntry *entries;
     wchar_t *text;
     size_t count = 0;
     size_t i;
-    const size_t text_cap = MPM_STARTUP_DISPLAY_CAP * 720u;
+    const size_t text_cap = MPM_STARTUP_DISPLAY_CAP * 800u;
     MpmStatus status;
 
     if (window == NULL || window->startup_entries_edit == NULL) {
@@ -2109,14 +2120,21 @@ static void mpm_window_populate_startup_apps(MpmWindow *window) {
     }
 
     if (count == 0) {
-        wcscpy(text, L"No startup entries were found in the supported locations.");
+        wcscpy(text, L"No entries were found in the accessible startup locations.");
     } else {
         for (i = 0; i < count; ++i) {
-            wchar_t line[720];
+            wchar_t line[900];
+            const wchar_t *enabled_text = entries[i].is_enabled == 1
+                                              ? L"Enabled"
+                                              : (entries[i].is_enabled == 0
+                                                     ? L"Disabled"
+                                                     : L"Enable state not queried");
             swprintf(line,
                      sizeof(line) / sizeof(line[0]),
-                     L"%ls\r\n  %ls\r\n\r\n",
+                     L"%ls  |  %ls  |  %ls\r\n  %ls\r\n\r\n",
                      entries[i].name,
+                     entries[i].source,
+                     enabled_text,
                      entries[i].command);
             append_wstr(text, text_cap, line);
         }
@@ -2140,42 +2158,253 @@ static void mpm_window_populate_startup_apps(MpmWindow *window) {
     free(text);
 }
 
+static DWORD WINAPI mpm_window_process_thread_proc(LPVOID param) {
+    MpmWindow *window = (MpmWindow *)param;
+
+    window->process_final_status = mpm_maintenance_list_processes(
+        window->process_entries,
+        MPM_PROCESS_DISPLAY_CAP,
+        &window->process_entry_count);
+    PostMessageW(window->handle, MPM_WM_PROCESS_DONE, 0, 0);
+    return 0;
+}
+
+static void mpm_window_start_process_refresh(MpmWindow *window) {
+    if (window->process_refresh_running) {
+        return;
+    }
+
+    free(window->process_entries);
+    window->process_entries = (MpmProcessInfo *)calloc(
+        MPM_PROCESS_DISPLAY_CAP, sizeof(*window->process_entries));
+    if (window->process_entries == NULL) {
+        SetWindowTextW(window->processes_status_label,
+                       L"Not enough memory to list processes.");
+        return;
+    }
+
+    window->process_entry_count = 0;
+    window->process_refresh_running = 1;
+    EnableWindow(window->processes_refresh_button, FALSE);
+    SetWindowTextW(window->processes_status_label, L"Refreshing process list...");
+    SetWindowTextW(window->processes_edit, L"");
+
+    window->process_thread = CreateThread(NULL,
+                                          0,
+                                          mpm_window_process_thread_proc,
+                                          window,
+                                          0,
+                                          NULL);
+    if (window->process_thread == NULL) {
+        window->process_refresh_running = 0;
+        free(window->process_entries);
+        window->process_entries = NULL;
+        EnableWindow(window->processes_refresh_button, TRUE);
+        SetWindowTextW(window->processes_status_label,
+                       L"Failed to start process refresh.");
+    }
+}
+
+static void mpm_window_finish_process_refresh(MpmWindow *window) {
+    wchar_t *text;
+    wchar_t line[1200];
+    const size_t text_cap = MPM_PROCESS_DISPLAY_CAP * 1200u;
+    size_t i;
+
+    if (window->process_thread != NULL) {
+        WaitForSingleObject(window->process_thread, INFINITE);
+        CloseHandle(window->process_thread);
+        window->process_thread = NULL;
+    }
+    window->process_refresh_running = 0;
+    EnableWindow(window->processes_refresh_button, TRUE);
+
+    if (window->process_final_status != MPM_OK) {
+        SetWindowTextW(window->processes_status_label,
+                       L"Process enumeration failed.");
+        SetWindowTextW(window->processes_edit, L"");
+        return;
+    }
+
+    text = (wchar_t *)calloc(text_cap, sizeof(*text));
+    if (text == NULL) {
+        SetWindowTextW(window->processes_status_label,
+                       L"Not enough memory to format process list.");
+        return;
+    }
+
+    swprintf(text,
+             text_cap,
+             L"PID      Working Set (MiB)   Status           Process                 Executable Path\r\n"
+             L"----------------------------------------------------------------------------------------------------\r\n");
+    for (i = 0; i < window->process_entry_count; ++i) {
+        const MpmProcessInfo *entry = &window->process_entries[i];
+        wchar_t memory_text[32];
+        const wchar_t *status_text = !entry->status_valid
+                                         ? L"Unavailable"
+                                         : (entry->is_running ? L"Running" : L"Exited");
+        const wchar_t *path_text = entry->path_valid
+                                       ? entry->executable_path
+                                       : L"Unavailable";
+
+        if (entry->memory_valid) {
+            swprintf(memory_text,
+                     sizeof(memory_text) / sizeof(memory_text[0]),
+                     L"%.1f",
+                     (double)entry->working_set_bytes / (1024.0 * 1024.0));
+        } else {
+            wcscpy(memory_text, L"Unavailable");
+        }
+
+        swprintf(line,
+                 sizeof(line) / sizeof(line[0]),
+                 L"%-8u %-19ls %-16ls %-24ls %ls\r\n",
+                 (unsigned int)entry->process_id,
+                 memory_text,
+                 status_text,
+                 entry->name,
+                 path_text);
+        append_wstr(text, text_cap, line);
+    }
+
+    SetWindowTextW(window->processes_edit, text);
+    if (window->process_entry_count == MPM_PROCESS_DISPLAY_CAP) {
+        SetWindowTextW(window->processes_status_label,
+                       L"Showing the first 2048 processes; some details may be unavailable.");
+    } else {
+        wchar_t status_text[96];
+        swprintf(status_text,
+                 sizeof(status_text) / sizeof(status_text[0]),
+                 L"Found %zu process(es).",
+                 window->process_entry_count);
+        SetWindowTextW(window->processes_status_label, status_text);
+    }
+    free(text);
+}
+
+static const wchar_t *mpm_service_state_name(const MpmServiceInfo *service) {
+    if (service->exists < 0) {
+        return L"Unavailable";
+    }
+    if (service->exists == 0) {
+        return L"Not installed";
+    }
+    if (!service->status_valid) {
+        return L"Status unavailable";
+    }
+
+    switch (service->state) {
+        case SERVICE_STOPPED:          return L"Stopped";
+        case SERVICE_START_PENDING:    return L"Start pending";
+        case SERVICE_STOP_PENDING:     return L"Stop pending";
+        case SERVICE_RUNNING:          return L"Running";
+        case SERVICE_CONTINUE_PENDING: return L"Continue pending";
+        case SERVICE_PAUSE_PENDING:    return L"Pause pending";
+        case SERVICE_PAUSED:           return L"Paused";
+        default:                       return L"Unknown state";
+    }
+}
+
+static void mpm_window_refresh_update_status(MpmWindow *window) {
+    MpmWindowsUpdateInfo info;
+    MpmStatus status;
+    wchar_t text[768];
+
+    status = mpm_maintenance_get_windows_update_info(&info);
+    if (status != MPM_OK) {
+        SetWindowTextW(window->update_status_edit,
+                       L"Windows Update service status is unavailable.\r\n"
+                       L"Recent update history was not queried. This does not indicate that no updates exist.");
+        window->update_status_loaded = 1;
+        return;
+    }
+
+    swprintf(text,
+             sizeof(text) / sizeof(text[0]),
+             L"Windows Update (wuauserv): %ls\r\n"
+             L"Update Orchestrator (UsoSvc): %ls\r\n"
+             L"Background Transfer (BITS): %ls\r\n"
+             L"Limited status only: recent update history and update compliance are not queried. This does not mean Windows is up to date.",
+             mpm_service_state_name(&info.windows_update),
+             mpm_service_state_name(&info.update_orchestrator),
+             mpm_service_state_name(&info.background_transfer));
+    SetWindowTextW(window->update_status_edit, text);
+    window->update_status_loaded = 1;
+}
+
 static void mpm_window_layout_startup_controls(MpmWindow *window,
                                                int client_width,
                                                int client_height) {
     int pad = MPM_WINDOW_PADDING_PX;
     int inner_w = client_width - pad * 2;
     int y = mpm_panel_top_y();
-    int list_h;
+    int update_h;
 
     if (inner_w < 300) {
         inner_w = 300;
     }
 
-    MoveWindow(window->startup_heading, pad, y, inner_w, 22, TRUE);
-    y += 28;
-    MoveWindow(window->startup_refresh_button, pad, y, 120, 26, TRUE);
-    MoveWindow(window->startup_status_label, pad + 132, y + 4, inner_w - 132, 20, TRUE);
-    y += 36;
+    MoveWindow(window->processes_heading, pad, y + 4, 150, 22, TRUE);
+    MoveWindow(window->processes_refresh_button, pad + 158, y, 130, 26, TRUE);
+    MoveWindow(window->processes_status_label, pad + 298, y + 4, inner_w - 298, 20, TRUE);
+    y += 30;
+    MoveWindow(window->processes_edit, pad, y, inner_w, 180, TRUE);
+    y += 186;
 
-    list_h = client_height - y - pad;
-    if (list_h < 80) {
-        list_h = 80;
+    MoveWindow(window->startup_heading, pad, y + 4, 170, 22, TRUE);
+    MoveWindow(window->startup_refresh_button, pad + 178, y, 120, 26, TRUE);
+    MoveWindow(window->startup_status_label, pad + 308, y + 4, inner_w - 308, 20, TRUE);
+    y += 30;
+    MoveWindow(window->startup_entries_edit, pad, y, inner_w, 108, TRUE);
+    y += 114;
+
+    MoveWindow(window->update_heading, pad, y + 4, 190, 22, TRUE);
+    MoveWindow(window->update_refresh_button, pad + 198, y, 140, 26, TRUE);
+    y += 30;
+    update_h = client_height - y - pad;
+    if (update_h < 82) {
+        update_h = 82;
     }
-    MoveWindow(window->startup_entries_edit, pad, y, inner_w, list_h, TRUE);
+    MoveWindow(window->update_status_edit, pad, y, inner_w, update_h, TRUE);
 }
 
 static void mpm_window_create_startup_controls(HWND hwnd, MpmWindow *window) {
     HGDIOBJ font = GetStockObject(DEFAULT_GUI_FONT);
     RECT client;
 
+    window->processes_heading = CreateWindowExW(
+        0, L"STATIC", L"Running processes (snapshot)",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+    window->processes_refresh_button = CreateWindowExW(
+        0, L"BUTTON", L"Refresh Processes",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_PROCESS_REFRESH, window->instance, NULL);
+    window->processes_status_label = CreateWindowExW(
+        0, L"STATIC", L"Manual refresh; protected process details may be unavailable.",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+    window->processes_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL |
+            ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+    SendMessageW(window->processes_edit,
+                 EM_SETLIMITTEXT,
+                 (WPARAM)(MPM_PROCESS_DISPLAY_CAP * 1200u),
+                 0);
+
     window->startup_heading = CreateWindowExW(
-        0, L"STATIC", L"Startup Applications (read-only)",
+        0, L"STATIC", L"Startup applications (read-only)",
         WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
         0, 0, 0, 0,
         hwnd, NULL, window->instance, NULL);
     window->startup_refresh_button = CreateWindowExW(
-        0, L"BUTTON", L"Refresh List",
+        0, L"BUTTON", L"Refresh Startup",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
         0, 0, 0, 0,
         hwnd, (HMENU)(INT_PTR)MPM_ID_STARTUP_REFRESH, window->instance, NULL);
@@ -2186,17 +2415,55 @@ static void mpm_window_create_startup_controls(HWND hwnd, MpmWindow *window) {
         hwnd, NULL, window->instance, NULL);
     window->startup_entries_edit = CreateWindowExW(
         WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL |
+            ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+    SendMessageW(window->startup_entries_edit,
+                 EM_SETLIMITTEXT,
+                 (WPARAM)(MPM_STARTUP_DISPLAY_CAP * 800u),
+                 0);
+
+    window->update_heading = CreateWindowExW(
+        0, L"STATIC", L"Windows Update service overview (limited)",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+    window->update_refresh_button = CreateWindowExW(
+        0, L"BUTTON", L"Refresh Update Status",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_UPDATE_REFRESH, window->instance, NULL);
+    window->update_status_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"Update services have not been queried yet.",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
         0, 0, 0, 0,
         hwnd, NULL, window->instance, NULL);
 
+    mpm_window_apply_font(window->processes_heading, font);
+    mpm_window_apply_font(window->processes_refresh_button, font);
+    mpm_window_apply_font(window->processes_status_label, font);
+    mpm_window_apply_font(window->processes_edit,
+                          GetStockObject(SYSTEM_FIXED_FONT));
     mpm_window_apply_font(window->startup_heading, font);
     mpm_window_apply_font(window->startup_refresh_button, font);
     mpm_window_apply_font(window->startup_status_label, font);
     mpm_window_apply_font(window->startup_entries_edit, font);
+    mpm_window_apply_font(window->update_heading, font);
+    mpm_window_apply_font(window->update_refresh_button, font);
+    mpm_window_apply_font(window->update_status_edit, font);
 
     GetClientRect(hwnd, &client);
     mpm_window_layout_startup_controls(window, client.right, client.bottom);
+}
+
+static void mpm_window_stop_process_thread(MpmWindow *window) {
+    if (window->process_thread != NULL) {
+        WaitForSingleObject(window->process_thread, INFINITE);
+        CloseHandle(window->process_thread);
+        window->process_thread = NULL;
+    }
+    window->process_refresh_running = 0;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2289,8 +2556,15 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     case MPM_ID_TAB_STARTUP:
                         window->active_view = MPM_VIEW_STARTUP;
                         mpm_window_update_view_visibility(window);
+                        if (window->process_entries == NULL &&
+                            !window->process_refresh_running) {
+                            mpm_window_start_process_refresh(window);
+                        }
                         if (!window->startup_entries_loaded) {
                             mpm_window_populate_startup_apps(window);
+                        }
+                        if (!window->update_status_loaded) {
+                            mpm_window_refresh_update_status(window);
                         }
                         return 0;
                     case MPM_ID_STORAGE_BROWSE:
@@ -2343,6 +2617,13 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     case MPM_ID_STARTUP_REFRESH:
                         window->startup_entries_loaded = 0;
                         mpm_window_populate_startup_apps(window);
+                        return 0;
+                    case MPM_ID_PROCESS_REFRESH:
+                        mpm_window_start_process_refresh(window);
+                        return 0;
+                    case MPM_ID_UPDATE_REFRESH:
+                        window->update_status_loaded = 0;
+                        mpm_window_refresh_update_status(window);
                         return 0;
                     default:
                         break;
@@ -2547,6 +2828,12 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
             }
             return 0;
 
+        case MPM_WM_PROCESS_DONE:
+            if (window != NULL) {
+                mpm_window_finish_process_refresh(window);
+            }
+            return 0;
+
         case WM_CTLCOLORSTATIC:
             if (window != NULL) {
                 HWND ctrl = (HWND)lparam;
@@ -2614,6 +2901,9 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 mpm_window_stop_scan_thread(window);
                 mpm_window_stop_cleaner_thread(window);
                 mpm_window_stop_net_thread(window);
+                mpm_window_stop_process_thread(window);
+                free(window->process_entries);
+                window->process_entries = NULL;
                 mpm_cleaner_plan_free(&window->cleaner_plan);
                 mpm_cleaner_plan_free(&window->cleaner_pending_plan);
                 if (window->scan_cs_ready) {

@@ -11,6 +11,7 @@
 #include "common.h"
 #include "modules/battery.h"
 #include "modules/monitor.h"
+#include "modules/storage.h"
 
 /**
  * @brief Holds state for the application's main Win32 window.
@@ -24,11 +25,33 @@ typedef struct MpmWindow {
     int is_registered;
     int timer_active;
 
+    /* System Monitor state */
     MpmCpuSampler cpu_sampler;
     MpmSystemSnapshot snapshot;
     MpmBatteryInfo battery;
     MpmStatus monitor_status;
     MpmStatus battery_status;
+
+    /* Storage Scanner child controls */
+    HWND storage_heading;
+    HWND drives_edit;
+    HWND folder_edit;
+    HWND browse_button;
+    HWND scan_button;
+    HWND cancel_button;
+    HWND status_label;
+    HWND results_edit;
+
+    /* Storage Scanner worker state */
+    wchar_t selected_folder[MPM_STORAGE_PATH_MAX];
+    wchar_t scan_folder_copy[MPM_STORAGE_PATH_MAX];
+    CRITICAL_SECTION scan_cs;
+    int scan_cs_ready;
+    HANDLE scan_thread;
+    volatile LONG scan_cancel_flag;
+    int scan_running;
+    MpmStatus scan_final_status;
+    MpmStorageScanResult scan_shared_result;
 } MpmWindow;
 
 /**

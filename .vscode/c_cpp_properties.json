@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "name": "MinGW-w64 x64 (WSL)",
+            "includePath": [
+                "${workspaceFolder}/include",
+                "${workspaceFolder}/third_party/imgui",
+                "${workspaceFolder}/third_party/imgui/backends",
+                "/usr/x86_64-w64-mingw32/include"
+            ],
+            "defines": [
+                "UNICODE",
+                "_UNICODE",
+                "WIN32_LEAN_AND_MEAN",
+                "_WIN32_WINNT=0x0A00"
+            ],
+            "compilerPath": "/usr/bin/x86_64-w64-mingw32-g++",
+            "cStandard": "c11",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "windows-gcc-x64"
+        }
+    ],
+    "version": 4
+}

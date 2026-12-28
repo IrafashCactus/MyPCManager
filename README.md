@@ -122,6 +122,8 @@ Network throughput is intentionally unavailable because no throughput API is exp
 
 See [Windows release validation](docs/RELEASE_VALIDATION.md) and the
 [Windows test checklist](docs/WINDOWS_TEST_CHECKLIST.md) for real-system testing.
+Use the [Windows test report template](docs/WINDOWS_TEST_REPORT_TEMPLATE.md)
+when recording validation results.
 
 ## License
 

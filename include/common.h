@@ -7,7 +7,7 @@
  */
 
 #define MPM_APP_NAME        L"My PC Manager"
-#define MPM_APP_VERSION_STR L"0.1.0-dev"
+#define MPM_APP_VERSION_STR L"0.1.0"
 
 #ifdef __cplusplus
 extern "C" {

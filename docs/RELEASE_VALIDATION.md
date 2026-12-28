@@ -2,9 +2,10 @@
 
 ## Release artifact
 
-The release artifact is `./build
-/PCManager.exe`. A clean Linux/WSL cross-build
-produced a valid PE32+ Windows GUI executable for x86-64.
+The release artifact is `build/PCManager.exe`. A clean Linux/WSL cross-build
+produced a valid PE32+ Windows GUI executable for x86-64. The portable test
+release version is `0.1.0`; Windows file properties include a matching
+`VERSIONINFO` resource.
 
 It imports Windows system DLLs only, including:
 

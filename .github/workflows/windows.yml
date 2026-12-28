@@ -69,6 +69,20 @@ jobs:
             if ($item.Length -le 0) { throw "Empty artifact: $file" }
           }
 
+          $release = [System.IO.File]::ReadAllBytes((Resolve-Path ".\build\PCManager.exe"))
+          if ($release.Length -lt 64) { throw "Release executable is too small" }
+          $dosOffset = [BitConverter]::ToInt32($release, 0x3c)
+          if ([Text.Encoding]::ASCII.GetString($release, $dosOffset, 4) -ne "PE`0`0") {
+            throw "Release executable does not contain a PE signature"
+          }
+          $machine = [BitConverter]::ToUInt16($release, $dosOffset + 4)
+          if ($machine -ne 0x8664) { throw "Release executable is not x64 (machine 0x$('{0:X4}' -f $machine))" }
+          $optionalOffset = $dosOffset + 24
+          $magic = [BitConverter]::ToUInt16($release, $optionalOffset)
+          if ($magic -ne 0x20b) { throw "Release executable is not PE32+" }
+          $subsystem = [BitConverter]::ToUInt16($release, $optionalOffset + 68)
+          if ($subsystem -ne 2) { throw "Release executable is not a Windows GUI subsystem" }
+
       - name: Smoke test release executable
         shell: pwsh
         run: |

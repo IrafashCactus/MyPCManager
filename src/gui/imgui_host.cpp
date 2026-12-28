@@ -20,7 +20,11 @@
 
 #include "modules/battery.h"
 #include "modules/cleaner.h"
+#include "modules/logger.h"
+#include "modules/maintenance.h"
 #include "modules/monitor.h"
+#include "modules/network.h"
+#include "modules/power.h"
 #include "modules/storage.h"
 
 #include "backends/imgui_impl_dx11.h"
@@ -38,6 +42,9 @@ constexpr wchar_t kWindowClass[] = L"ShineCactusPCManagerImGui";
 constexpr int kAppIconResource = 101;
 constexpr size_t kHistorySize = 60;
 constexpr size_t kVolumeCapacity = 32;
+constexpr size_t kNetworkCapacity = 64;
+constexpr size_t kProcessCapacity = 256;
+constexpr size_t kStartupCapacity = 256;
 
 struct AppState {
     HWND window = nullptr;
@@ -84,9 +91,48 @@ struct AppState {
     wchar_t folder_path[1024]{};
     wchar_t scan_error[256]{};
     uint32_t cleaner_categories = MPM_CLEAN_USER_TEMP | MPM_CLEAN_WIN_TEMP;
+    MpmPowerSchedule power_schedule{};
+    MpmStatus power_status = MPM_OK;
+    uint32_t power_win32_error = 0;
+    wchar_t power_status_text[256]{};
+    char power_delay_text[32] = "60";
+    int power_delay_unit = MPM_DELAY_MINUTES;
+    int power_confirm_action = MPM_POWER_ACTION_NONE;
+    bool power_confirm_immediate = false;
+
+    std::mutex network_mutex;
+    std::thread network_worker;
+    bool network_running = false;
+    bool network_done = false;
+    int network_kind = 0;
+    MpmStatus network_status = MPM_OK;
+    MpmNetworkAdapter network_adapters[kNetworkCapacity]{};
+    size_t network_adapter_count = 0;
+    MpmNetworkTestResult network_test_result{};
+    wchar_t network_summary[MPM_NET_MSG_MAX]{};
+    char network_ipv4_text[64] = "1.1.1.1";
+    char network_hostname_text[256] = "example.com";
+
+    std::mutex maintenance_mutex;
+    std::thread maintenance_worker;
+    bool maintenance_running = false;
+    bool maintenance_done = false;
+    int maintenance_kind = 0;
+    MpmStatus maintenance_status = MPM_OK;
+    MpmProcessInfo processes[kProcessCapacity]{};
+    size_t process_count = 0;
+    MpmStartupEntry startup_entries[kStartupCapacity]{};
+    size_t startup_count = 0;
+    MpmWindowsUpdateInfo update_info{};
+
+    int monitoring_interval_seconds = 1;
+    bool activity_logging = true;
+    MpmStatus logger_status = MPM_OK;
 };
 
 AppState *g_app = nullptr;
+
+std::wstring utf8_to_wide(const char *text);
 
 int worker_cancel(void *ctx) {
     return static_cast<AppState *>(ctx)->fs_cancel.load(std::memory_order_relaxed) ? 1 : 0;
@@ -234,6 +280,132 @@ void collect_worker(AppState &app) {
 bool worker_active(AppState &app) {
     std::lock_guard<std::mutex> lock(app.fs_mutex);
     return app.fs_running;
+}
+
+void collect_network_worker(AppState &app) {
+    bool done;
+    {
+        std::lock_guard<std::mutex> lock(app.network_mutex);
+        done = app.network_done;
+    }
+    if (done && app.network_worker.joinable()) app.network_worker.join();
+}
+
+void launch_network_adapters(AppState &app) {
+    {
+        std::lock_guard<std::mutex> lock(app.network_mutex);
+        if (app.network_running) return;
+        app.network_running = true;
+        app.network_done = false;
+        app.network_kind = 1;
+    }
+    if (app.network_worker.joinable()) app.network_worker.join();
+    app.network_worker = std::thread([&app]() {
+        MpmNetworkAdapter adapters[kNetworkCapacity]{};
+        size_t count = 0;
+        MpmStatus status = mpm_network_list_adapters(adapters, kNetworkCapacity, &count);
+        std::lock_guard<std::mutex> lock(app.network_mutex);
+        std::copy(adapters, adapters + count, app.network_adapters);
+        app.network_adapter_count = count;
+        app.network_status = status;
+        app.network_running = false;
+        app.network_done = true;
+    });
+}
+
+void start_network_test(AppState &app, int kind) {
+    collect_network_worker(app);
+    {
+        std::lock_guard<std::mutex> lock(app.network_mutex);
+        if (app.network_running) return;
+        app.network_running = true;
+        app.network_done = false;
+        app.network_kind = kind;
+        app.network_test_result = {};
+    }
+    std::wstring target;
+    if (kind == 2) target = utf8_to_wide(app.network_ipv4_text);
+    else if (kind == 3) target = utf8_to_wide(app.network_hostname_text);
+    if (app.network_worker.joinable()) app.network_worker.join();
+    app.network_worker = std::thread([&app, kind, target]() {
+        MpmNetworkTestResult result{};
+        MpmStatus status;
+        if (kind == 2) status = mpm_network_test_connectivity(target.c_str(), 3000, &result);
+        else status = mpm_network_test_dns(target.c_str(), &result);
+        std::lock_guard<std::mutex> lock(app.network_mutex);
+        app.network_test_result = result;
+        app.network_status = status;
+        app.network_running = false;
+        app.network_done = true;
+    });
+}
+
+void start_network_flush(AppState &app) {
+    collect_network_worker(app);
+    {
+        std::lock_guard<std::mutex> lock(app.network_mutex);
+        if (app.network_running) return;
+        app.network_running = true;
+        app.network_done = false;
+        app.network_kind = 4;
+    }
+    if (app.network_worker.joinable()) app.network_worker.join();
+    app.network_worker = std::thread([&app]() {
+        MpmStatus status = mpm_network_flush_dns();
+        std::lock_guard<std::mutex> lock(app.network_mutex);
+        app.network_status = status;
+        app.network_running = false;
+        app.network_done = true;
+    });
+}
+
+void collect_maintenance_worker(AppState &app) {
+    bool done;
+    {
+        std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+        done = app.maintenance_done;
+    }
+    if (done && app.maintenance_worker.joinable()) app.maintenance_worker.join();
+}
+
+void start_maintenance_worker(AppState &app, int kind) {
+    collect_maintenance_worker(app);
+    {
+        std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+        if (app.maintenance_running) return;
+        app.maintenance_running = true;
+        app.maintenance_done = false;
+        app.maintenance_kind = kind;
+        app.maintenance_status = MPM_OK;
+    }
+    if (app.maintenance_worker.joinable()) app.maintenance_worker.join();
+    app.maintenance_worker = std::thread([&app, kind]() {
+        MpmStatus status = MPM_OK;
+        if (kind == 1) {
+            MpmProcessInfo entries[kProcessCapacity]{};
+            size_t count = 0;
+            status = mpm_maintenance_list_processes(entries, kProcessCapacity, &count);
+            std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+            std::copy(entries, entries + count, app.processes);
+            app.process_count = count;
+        } else if (kind == 2) {
+            MpmStartupEntry entries[kStartupCapacity]{};
+            size_t count = 0;
+            status = mpm_maintenance_list_startup_apps(entries, kStartupCapacity, &count);
+            std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+            std::copy(entries, entries + count, app.startup_entries);
+            app.startup_count = count;
+        } else {
+            MpmWindowsUpdateInfo info{};
+            status = mpm_maintenance_get_windows_update_info(&info);
+            std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+            app.update_info = info;
+        }
+        std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+        app.maintenance_status = status;
+        app.maintenance_running = false;
+        app.maintenance_done = true;
+    });
 }
 
 bool decode_resource_image(HINSTANCE instance, int resource_id, UINT width, UINT height,
@@ -426,38 +598,20 @@ std::string wide_to_utf8(const wchar_t *wide) {
     return converted;
 }
 
+std::wstring utf8_to_wide(const char *text) {
+    if (text == nullptr || text[0] == '\0') return {};
+    int length = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+    if (length <= 1) return {};
+    std::wstring converted(static_cast<size_t>(length), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, converted.data(), length);
+    converted.resize(static_cast<size_t>(length - 1));
+    return converted;
+}
+
 std::string format_size(uint64_t bytes) {
     wchar_t formatted[32]{};
     mpm_storage_format_size(bytes, formatted, sizeof(formatted) / sizeof(formatted[0]));
     return wide_to_utf8(formatted);
-}
-
-void draw_cactus_mark(ImDrawList *draw, ImVec2 pos, float size) {
-    const ImU32 outline = IM_COL32(234, 244, 255, 255);
-    draw->AddRect(pos, ImVec2(pos.x + size, pos.y + size), IM_COL32(74, 128, 169, 255),
-                  size * 0.24f, 0, size * 0.045f);
-    const float cx = pos.x + size * 0.5f;
-    const float y0 = pos.y + size * 0.25f;
-    const float y1 = pos.y + size * 0.67f;
-    const float foot = pos.y + size * 0.79f;
-    const float arm = size * 0.21f;
-    const float sw = size * 0.065f;
-    // Geometric cactus fork, based on the supplied Shine Cactus emblem.
-    draw->AddLine(ImVec2(cx, foot), ImVec2(cx, y0), outline, sw);
-    draw->AddLine(ImVec2(cx, y1), ImVec2(cx - arm, y1 - size * 0.12f), outline, sw);
-    draw->AddLine(ImVec2(cx - arm, y1 - size * 0.12f),
-                  ImVec2(cx - arm, y0 + size * 0.16f), outline, sw);
-    draw->AddLine(ImVec2(cx - arm, y0 + size * 0.16f),
-                  ImVec2(cx - arm - size * 0.09f, y0 + size * 0.10f), outline, sw);
-    draw->AddLine(ImVec2(cx - arm - size * 0.09f, y0 + size * 0.10f),
-                  ImVec2(cx - arm - size * 0.09f, y1 - size * 0.14f), outline, sw);
-    draw->AddLine(ImVec2(cx, y1), ImVec2(cx + arm, y1 - size * 0.12f), outline, sw);
-    draw->AddLine(ImVec2(cx + arm, y1 - size * 0.12f),
-                  ImVec2(cx + arm, y0 + size * 0.16f), outline, sw);
-    draw->AddLine(ImVec2(cx + arm, y0 + size * 0.16f),
-                  ImVec2(cx + arm + size * 0.09f, y0 + size * 0.10f), outline, sw);
-    draw->AddLine(ImVec2(cx + arm + size * 0.09f, y0 + size * 0.10f),
-                  ImVec2(cx + arm + size * 0.09f, y1 - size * 0.14f), outline, sw);
 }
 
 void draw_sparkline(const float *history, size_t count, ImVec2 size, ImU32 color) {
@@ -954,21 +1108,391 @@ void draw_cleaner_page(AppState &app) {
     }
 }
 
+void draw_battery_page(AppState &app) {
+        if (ImGui::Button("Refresh battery")) {
+            app.battery_status = mpm_battery_query(&app.battery);
+        }
+        ImGui::Spacing();
+        if (app.battery_status != MPM_OK) {
+            ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1), "Battery information unavailable");
+        } else if (!app.battery.is_present) {
+            ImGui::BeginChild("battery_empty", ImVec2(-1, 180), true);
+            ImGui::TextDisabled("No battery detected");
+            ImGui::TextWrapped("This PC is using AC power or does not expose a battery to Windows.");
+            ImGui::EndChild();
+        } else {
+            if (ImGui::BeginTable("battery_details", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders)) {
+                ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 180);
+                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+                const char *charging = app.battery.is_charging ? "Yes" : "No";
+                const char *power_source = app.battery.is_plugged_in > 0 ? "AC"
+                                          : (app.battery.is_plugged_in == 0 ? "Battery" : "Unknown");
+                char charge_text[32] = "Unknown";
+                if (app.battery.percent_valid)
+                    std::snprintf(charge_text, sizeof(charge_text), "%u%%",
+                                  static_cast<unsigned>(app.battery.charge_percent));
+                const char *rows[][2] = {
+                    {"Present", "Yes"},
+                    {"Charging", charging},
+                    {"Charge", charge_text},
+                    {"Power source", power_source}
+                };
+                for (const auto &row : rows) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn(); ImGui::TextUnformatted(row[0]);
+                    ImGui::TableNextColumn(); ImGui::TextUnformatted(row[1]);
+                }
+                ImGui::EndTable();
+            }
+            if (app.battery.percent_valid) ImGui::ProgressBar(app.battery.charge_percent / 100.0f, ImVec2(-1, 18));
+            if (app.battery.capacity_valid) {
+                ImGui::Text("Design capacity: %u mWh",
+                            static_cast<unsigned>(app.battery.design_capacity_mwh));
+                ImGui::Text("Full-charge capacity: %u mWh",
+                            static_cast<unsigned>(app.battery.full_charge_capacity_mwh));
+                if (app.battery.design_capacity_mwh > 0) {
+                    float health = 100.0f * static_cast<float>(app.battery.full_charge_capacity_mwh) /
+                                   static_cast<float>(app.battery.design_capacity_mwh);
+                    ImGui::Text("Estimated health: %.1f%%", health);
+                }
+            } else {
+                ImGui::TextDisabled("Battery capacity/health details are not reported by this device.");
+            }
+        }
+    }
+
+    void draw_power_page(AppState &app) {
+        ImGui::TextDisabled("Power actions change the system and require confirmation.");
+        ImGui::InputText("Delay", app.power_delay_text, sizeof(app.power_delay_text));
+        const char *units[] = {"Seconds", "Minutes", "Hours"};
+        ImGui::Combo("Unit", &app.power_delay_unit, units, 3);
+        if (app.power_schedule.is_active) {
+            uint64_t remaining = 0;
+            mpm_power_get_remaining_seconds(&app.power_schedule, &remaining);
+            wchar_t countdown[64]{};
+            mpm_power_format_countdown(remaining, countdown,
+                                       sizeof(countdown) / sizeof(countdown[0]));
+            ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.35f, 1),
+                               "%s scheduled — %s remaining",
+                               app.power_schedule.action == MPM_POWER_ACTION_RESTART ? "Restart" : "Shutdown",
+                               wide_to_utf8(countdown).c_str());
+            if (ImGui::Button("Cancel scheduled action")) {
+                uint32_t win32_error = 0;
+                MpmStatus status = mpm_power_cancel_scheduled_ex(&win32_error);
+                if (status == MPM_OK) {
+                    mpm_power_schedule_clear(&app.power_schedule);
+                    swprintf(app.power_status_text,
+                             sizeof(app.power_status_text) / sizeof(app.power_status_text[0]),
+                             L"Scheduled action cancelled.");
+                } else {
+                    app.power_status = status;
+                    app.power_win32_error = win32_error;
+                }
+            }
+        }
+        if (ImGui::Button("Schedule shutdown")) {
+            app.power_confirm_action = MPM_POWER_ACTION_SHUTDOWN;
+            app.power_confirm_immediate = false;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Schedule restart")) {
+            app.power_confirm_action = MPM_POWER_ACTION_RESTART;
+            app.power_confirm_immediate = false;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Shutdown now")) {
+            app.power_confirm_action = MPM_POWER_ACTION_SHUTDOWN;
+            app.power_confirm_immediate = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Restart now")) {
+            app.power_confirm_action = MPM_POWER_ACTION_RESTART;
+            app.power_confirm_immediate = true;
+        }
+        if (app.power_confirm_action != MPM_POWER_ACTION_NONE)
+            ImGui::OpenPopup("Confirm power action");
+        if (ImGui::BeginPopupModal("Confirm power action", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            std::wstring text = utf8_to_wide(app.power_delay_text);
+            uint32_t delay = 0;
+            MpmStatus parse_status = app.power_confirm_immediate
+                ? MPM_OK
+                : mpm_power_parse_delay(text.c_str(),
+                                        static_cast<MpmDelayUnit>(app.power_delay_unit),
+                                        &delay);
+            ImGui::TextWrapped("Confirm %s?",
+                app.power_confirm_action == MPM_POWER_ACTION_RESTART ? "restart" : "shutdown");
+            if (parse_status != MPM_OK)
+                ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1),
+                                   "Enter a valid positive delay.");
+            if (ImGui::Button("Confirm", ImVec2(120, 0)) && parse_status == MPM_OK) {
+                uint32_t win32_error = 0;
+                MpmStatus status = app.power_confirm_action == MPM_POWER_ACTION_RESTART
+                    ? mpm_power_schedule_restart_ex(delay, &win32_error)
+                    : mpm_power_schedule_shutdown_ex(delay, &win32_error);
+                app.power_status = status;
+                app.power_win32_error = win32_error;
+                if (status == MPM_OK) {
+                    mpm_power_schedule_begin(
+                        &app.power_schedule,
+                        static_cast<MpmPowerAction>(app.power_confirm_action),
+                        delay);
+                    swprintf(app.power_status_text,
+                             sizeof(app.power_status_text) / sizeof(app.power_status_text[0]),
+                             L"Power action scheduled successfully.");
+                }
+                app.power_confirm_action = MPM_POWER_ACTION_NONE;
+                app.power_confirm_immediate = false;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(100, 0))) {
+                app.power_confirm_action = MPM_POWER_ACTION_NONE;
+                app.power_confirm_immediate = false;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        if (app.power_status != MPM_OK) {
+            wchar_t message[256]{};
+            mpm_power_format_error(app.power_status, app.power_win32_error,
+                                   message, sizeof(message) / sizeof(message[0]));
+            ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1),
+                               "%s", wide_to_utf8(message).c_str());
+        } else if (app.power_status_text[0] != L'\0') {
+            ImGui::TextColored(ImVec4(0.35f, 0.82f, 0.65f, 1),
+                               "%s", wide_to_utf8(app.power_status_text).c_str());
+        }
+    }
+
+void draw_network_page(AppState &app) {
+                collect_network_worker(app);
+                bool running;
+                bool done;
+                int kind;
+                MpmStatus status;
+                MpmNetworkTestResult test_result{};
+                {
+                    std::lock_guard<std::mutex> lock(app.network_mutex);
+                    running = app.network_running;
+                    done = app.network_done;
+                    kind = app.network_kind;
+                    status = app.network_status;
+                    test_result = app.network_test_result;
+                }
+                if (ImGui::Button("Refresh adapters") && !running) launch_network_adapters(app);
+                ImGui::SameLine();
+                if (running) ImGui::TextDisabled("Network operation in progress...");
+                if (ImGui::BeginTable("network_adapters", 6,
+                                      ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
+                                      ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                                      ImVec2(-1, 180))) {
+                    ImGui::TableSetupColumn("Adapter", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 90);
+                    ImGui::TableSetupColumn("IPv4", ImGuiTableColumnFlags_WidthFixed, 120);
+                    ImGui::TableSetupColumn("Gateway", ImGuiTableColumnFlags_WidthFixed, 120);
+                    ImGui::TableSetupColumn("DNS", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                    ImGui::TableSetupColumn("MAC", ImGuiTableColumnFlags_WidthFixed, 140);
+                    ImGui::TableHeadersRow();
+                    std::lock_guard<std::mutex> lock(app.network_mutex);
+                    for (size_t i = 0; i < app.network_adapter_count; ++i) {
+                        const MpmNetworkAdapter &a = app.network_adapters[i];
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%s", wide_to_utf8(a.friendly_name).c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%s", a.is_connected ? "Connected" : "Disconnected");
+                        ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(a.ipv4_address).c_str());
+                        ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(a.default_gateway).c_str());
+                        ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(a.dns_servers).c_str());
+                        ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(a.mac_address).c_str());
+                    }
+                    ImGui::EndTable();
+                }
+                ImGui::Separator();
+                ImGui::InputText("IPv4 target", app.network_ipv4_text,
+                                 sizeof(app.network_ipv4_text));
+                ImGui::BeginDisabled(running);
+                if (ImGui::Button("Test connectivity")) start_network_test(app, 2);
+                ImGui::EndDisabled();
+                ImGui::InputText("DNS hostname", app.network_hostname_text,
+                                 sizeof(app.network_hostname_text));
+                ImGui::BeginDisabled(running);
+                if (ImGui::Button("Resolve DNS")) start_network_test(app, 3);
+                ImGui::SameLine();
+                if (ImGui::Button("Flush DNS cache")) ImGui::OpenPopup("Confirm DNS flush");
+                ImGui::EndDisabled();
+                if (ImGui::BeginPopupModal("Confirm DNS flush", nullptr,
+                                           ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::TextWrapped("Flush the local Windows DNS resolver cache?");
+                    ImGui::TextDisabled("Adapter settings and DNS server configuration will not be changed.");
+                    if (ImGui::Button("Confirm flush", ImVec2(150, 0))) {
+                        ImGui::CloseCurrentPopup();
+                        start_network_flush(app);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Cancel", ImVec2(100, 0))) ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+                if (done && (kind == 2 || kind == 3)) {
+                    if (status == MPM_OK) {
+                        ImGui::TextColored(test_result.succeeded
+                                               ? ImVec4(0.35f, 0.82f, 0.65f, 1)
+                                               : ImVec4(1.0f, 0.66f, 0.39f, 1),
+                                           "%s", wide_to_utf8(test_result.summary).c_str());
+                        if (test_result.details[0] != L'\0')
+                            ImGui::TextWrapped("%s", wide_to_utf8(test_result.details).c_str());
+                    } else {
+                        ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1),
+                                           "Network operation failed: %s",
+                                           mpm_status_to_string(status));
+                    }
+                } else if (done && kind == 4) {
+                    if (status == MPM_OK)
+                        ImGui::TextColored(ImVec4(0.35f, 0.82f, 0.65f, 1),
+                                           "DNS resolver cache flushed.");
+                    else
+                        ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1),
+                                           "DNS cache flush failed: %s",
+                                           mpm_status_to_string(status));
+                }
+            }
+
+void draw_maintenance_page(AppState &app) {
+                collect_maintenance_worker(app);
+                bool running;
+                bool done;
+                int kind;
+                MpmStatus status;
+                {
+                    std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+                    running = app.maintenance_running;
+                    done = app.maintenance_done;
+                    kind = app.maintenance_kind;
+                    status = app.maintenance_status;
+                }
+                ImGui::BeginDisabled(running);
+                if (ImGui::Button("Refresh processes")) start_maintenance_worker(app, 1);
+                ImGui::SameLine();
+                if (ImGui::Button("Refresh startup apps")) start_maintenance_worker(app, 2);
+                ImGui::SameLine();
+                if (ImGui::Button("Refresh Windows Update")) start_maintenance_worker(app, 3);
+                ImGui::EndDisabled();
+                if (running) ImGui::TextDisabled("Reading Windows maintenance information...");
+                if (done && status != MPM_OK)
+                    ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1),
+                                       "Maintenance query failed: %s",
+                                       mpm_status_to_string(status));
+                if (kind == 1 || app.process_count > 0) {
+                    ImGui::Text("Processes");
+                    if (ImGui::BeginTable("process_table", 4,
+                                          ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
+                                          ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                                          ImVec2(-1, 260))) {
+                        ImGui::TableSetupColumn("PID", ImGuiTableColumnFlags_WidthFixed, 70);
+                        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 180);
+                        ImGui::TableSetupColumn("Working set", ImGuiTableColumnFlags_WidthFixed, 120);
+                        ImGui::TableSetupColumn("Executable", ImGuiTableColumnFlags_WidthStretch);
+                        ImGui::TableHeadersRow();
+                        std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+                        for (size_t i = 0; i < app.process_count; ++i) {
+                            const MpmProcessInfo &p = app.processes[i];
+                            ImGui::TableNextRow();
+                            ImGui::TableNextColumn(); ImGui::Text("%u", static_cast<unsigned>(p.process_id));
+                            ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(p.name).c_str());
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%s", p.memory_valid ? format_size(p.working_set_bytes).c_str() : "Unavailable");
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%s", p.path_valid ? wide_to_utf8(p.executable_path).c_str() : "Unavailable");
+                        }
+                        ImGui::EndTable();
+                    }
+                }
+                if (kind == 2 || app.startup_count > 0) {
+                    ImGui::Text("Startup applications");
+                    if (ImGui::BeginTable("startup_table", 4,
+                                          ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
+                                          ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                                          ImVec2(-1, 220))) {
+                        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 180);
+                        ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthFixed, 160);
+                        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 90);
+                        ImGui::TableSetupColumn("Command", ImGuiTableColumnFlags_WidthStretch);
+                        ImGui::TableHeadersRow();
+                        std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+                        for (size_t i = 0; i < app.startup_count; ++i) {
+                            const MpmStartupEntry &entry = app.startup_entries[i];
+                            ImGui::TableNextRow();
+                            ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(entry.name).c_str());
+                            ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(entry.source).c_str());
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%s", entry.is_enabled == 1 ? "Enabled"
+                                         : (entry.is_enabled == 0 ? "Disabled" : "Unknown"));
+                            ImGui::TableNextColumn(); ImGui::Text("%s", wide_to_utf8(entry.command).c_str());
+                        }
+                        ImGui::EndTable();
+                    }
+                }
+                if (kind == 3) {
+                    ImGui::Text("Windows Update services");
+                    auto draw_service = [](const char *name, const MpmServiceInfo &service) {
+                        const char *state = "Unknown";
+                        if (service.exists == 0) state = "Not installed";
+                        else if (service.exists < 0) state = "Unavailable";
+                        else if (service.status_valid) {
+                            if (service.state == 1) state = "Stopped";
+                            else if (service.state == 2) state = "Start pending";
+                            else if (service.state == 3) state = "Stop pending";
+                            else if (service.state == 4) state = "Running";
+                            else if (service.state == 5) state = "Continue pending";
+                            else if (service.state == 6) state = "Pause pending";
+                            else if (service.state == 7) state = "Paused";
+                        }
+                        ImGui::Text("%s: %s", name, state);
+                    };
+                    std::lock_guard<std::mutex> lock(app.maintenance_mutex);
+                    draw_service("Windows Update", app.update_info.windows_update);
+                    draw_service("Update Orchestrator", app.update_info.update_orchestrator);
+                    draw_service("Background Intelligent Transfer", app.update_info.background_transfer);
+                    ImGui::TextDisabled("This reports service state only, not update compliance or pending updates.");
+                }
+            }
+void draw_settings_page(AppState &app) {
+                ImGui::TextDisabled("Genuine application preferences");
+                if (ImGui::SliderInt("Monitoring refresh interval (seconds)",
+                                     &app.monitoring_interval_seconds, 1, 10)) {
+                    app.next_metrics = std::chrono::steady_clock::now();
+                }
+                ImGui::TextWrapped("This changes live monitoring sampling. Battery data remains sampled every 15 seconds.");
+                ImGui::Separator();
+                if (ImGui::Button("Initialize activity log")) {
+                    app.logger_status = mpm_logger_init();
+                    if (app.logger_status == MPM_OK)
+                        mpm_logger_write(MPM_LOG_INFO, "settings",
+                                         L"Activity logging initialized by the user.");
+                }
+                if (app.logger_status == MPM_OK)
+                    ImGui::TextColored(ImVec4(0.35f, 0.82f, 0.65f, 1), "Activity log ready.");
+                else
+                    ImGui::TextColored(ImVec4(1, 0.48f, 0.38f, 1),
+                                       "Logger initialization failed: %s",
+                                       mpm_status_to_string(app.logger_status));
+            }
 const char *kPages[] = {"Overview", "System Monitor", "Storage Scanner", "Power Management",
                         "Safe Cleaner", "Network Tools", "Battery", "Windows Maintenance", "Settings"};
 
 void draw_placeholder(int page) {
     const char *notes[] = {
         "", "", "",
-        "Power actions are not connected to this dashboard.",
+        "Power actions are planned for a later development stage.",
         "",
-        "Adapter and diagnostics views are not connected to this dashboard.",
-        "Battery status is shown on Overview; a detailed battery page is not connected yet.",
-        "Read-only process, startup, and Windows Update inspection is not connected to this dashboard yet.",
-        "Application preferences are not available yet."
+        "Network tools are planned for a later development stage.",
+        "Detailed battery information is available on the Overview dashboard.",
+        "Windows maintenance tools are planned for a later development stage.",
+        "Application preferences are not available in this build."
     };
     ImGui::BeginChild("placeholder_panel", ImVec2(-1, 190), true);
-    ImGui::TextColored(ImVec4(0.25f, 0.76f, 0.94f, 1), "%s", kPages[page]);
+    ImGui::TextDisabled("FUTURE FEATURE");
     ImGui::Spacing();
     ImGui::TextWrapped("%s", notes[page]);
     ImGui::EndChild();
@@ -977,21 +1501,13 @@ void draw_placeholder(int page) {
 void draw_sidebar(AppState &app) {
     ImGui::BeginChild("sidebar", ImVec2(218, 0), false);
     ImGui::Dummy(ImVec2(1, 5));
-    if (app.logo_texture != nullptr) {
-        ImGui::Image(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(app.logo_texture))),
-                     ImVec2(49, 49));
-        ImGui::SameLine(0, 4);
-    } else {
-        const ImVec2 mark = ImGui::GetCursorScreenPos();
-        draw_cactus_mark(ImGui::GetWindowDrawList(), mark, 49.0f);
-        ImGui::Dummy(ImVec2(53, 49));
-        ImGui::SameLine(0, 4);
-    }
     if (app.wordmark_texture != nullptr) {
+        ImGui::SetCursorPosX(10);
         ImGui::Image(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(app.wordmark_texture))),
-                     ImVec2(117, 66));
+                     ImVec2(198, 111));
     } else {
         ImGui::BeginGroup();
+        ImGui::SetCursorPosX(10);
         ImGui::Text("SHINE");
         ImGui::TextColored(ImVec4(0.37f, 0.76f, 0.94f, 1), "CACTUS");
         ImGui::TextDisabled("PC MANAGER");
@@ -1055,7 +1571,12 @@ void draw_dashboard(AppState &app) {
     if (app.page == 0) draw_overview(app);
     else if (app.page == 1) draw_monitor_page(app);
     else if (app.page == 2) draw_storage_page(app);
+    else if (app.page == 3) draw_power_page(app);
     else if (app.page == 4) draw_cleaner_page(app);
+    else if (app.page == 5) draw_network_page(app);
+    else if (app.page == 6) draw_battery_page(app);
+    else if (app.page == 7) draw_maintenance_page(app);
+    else if (app.page == 8) draw_settings_page(app);
     else draw_placeholder(app.page);
     ImGui::EndChild();
     ImGui::End();
@@ -1082,6 +1603,9 @@ void shutdown(AppState &app, HINSTANCE instance) {
     app.fs_cancel.store(true, std::memory_order_relaxed);
     if (app.fs_worker.joinable()) app.fs_worker.join();
     release_cleaner_plan(app);
+    if (app.network_worker.joinable()) app.network_worker.join();
+    if (app.maintenance_worker.joinable()) app.maintenance_worker.join();
+    mpm_logger_shutdown();
     if (ImGui::GetCurrentContext() != nullptr) {
         ImGui_ImplDX11_Shutdown();
         ImGui_ImplWin32_Shutdown();
@@ -1178,6 +1702,7 @@ extern "C" int mpm_imgui_host_run(HINSTANCE instance, int show_command) {
     ShowWindow(app.window, show_command);
     UpdateWindow(app.window);
     refresh_volumes(app);
+    app.logger_status = mpm_logger_init();
     auto now = std::chrono::steady_clock::now();
     app.next_metrics = now;
     app.next_battery = now;
@@ -1196,7 +1721,8 @@ extern "C" int mpm_imgui_host_run(HINSTANCE instance, int show_command) {
         bool query_battery = now >= app.next_battery;
         if (now >= app.next_metrics) {
             refresh_metrics(app, query_battery);
-            app.next_metrics = now + std::chrono::seconds(1);
+            app.next_metrics = now +
+                std::chrono::seconds(app.monitoring_interval_seconds);
         } else if (query_battery) {
             app.battery_status = mpm_battery_query(&app.battery);
             app.first_battery_sample = false;

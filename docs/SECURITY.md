@@ -4,15 +4,15 @@ My PC Manager performs maintenance operations that can affect system availabilit
 
 ## 1. Least Privilege & Elevation Policy
 
-- **Default non-admin execution:** The application must launch and perform all read-only inspection (storage, CPU/RAM monitoring, battery status, startup listing, temp-file preview) without administrator privileges.
+- **Default non-admin execution:** The application is designed to launch and perform read-only inspection (storage, CPU/RAM monitoring, battery status, and temp-file preview) without administrator privileges. Startup listing is not implemented yet.
 - **No blanket UAC manifest:** Do not require `requireAdministrator` for the main executable.
 - **Targeted elevation only:** When a specific future operation genuinely requires administrator rights (for example, certain system-wide maintenance or network changes), request elevation strictly for that action and clearly inform the user beforehand.
 - **Graceful denial handling:** If elevation is declined or unavailable, return `MPM_ERR_ACCESS_DENIED` and leave system state unchanged.
 
 ## 2. Safe File Cleanup Principles
 
-- **Preview before delete:** `mpm_cleaner_preview()` must always run in read-only mode and report exact candidate counts and sizes before any deletion is allowed.
-- **Explicit confirmation gate:** `mpm_cleaner_execute()` rejects deletion (`MPM_ERR_CANCELLED`) unless `user_confirmed` is explicitly true.
+- **Preview before delete:** `mpm_cleaner_scan()` runs read-only and builds a candidate plan and estimates before deletion.
+- **Explicit confirmation gate:** The UI requires confirmation and `mpm_cleaner_execute_plan()` requires `user_confirmed` before deleting previewed candidates. The convenience `mpm_cleaner_execute()` API is currently a stub.
 - **Allow-list only:** Only clean explicitly defined, runtime-resolved temporary locations (e.g., `GetTempPathW`). Never recursively delete broad user folders (`Documents`, `Desktop`, `Downloads`), system directories, or unknown paths.
 - **Reparse point protection:** Skip symlinks, junctions, and directory reparse points during traversal to prevent escaping the intended directory.
 - **No hardcoded paths:** Never assume `C:\` or fixed user profile paths.
@@ -38,7 +38,7 @@ The following actions must always require explicit, informed user confirmation i
 
 ## 5. Logging and Privacy Considerations
 
-- **Local only:** Logs remain strictly on the local machine under a runtime-resolved per-user directory (such as `%LOCALAPPDATA%` via `SHGetKnownFolderPath`).
+- **Local only:** Logs are written under `%LOCALAPPDATA%\MyPCManager` resolved at runtime.
 - **Minimal data:** Record timestamps, severity levels, module names, operation outcomes, and aggregate totals (e.g., file count and bytes removed).
 - **No sensitive content:** Never log passwords, tokens, network payloads, clipboard contents, or full lists of personal filenames when summaries suffice.
 - **Bounded size:** Implement log rotation or maximum file size limits so logging cannot fill the user's disk.

@@ -2,7 +2,7 @@
 
 A lightweight, native Windows desktop utility written in **C11** using the **Win32 API**.
 
-> **Status:** Initial repository foundation. Only the minimal compilable entry point, window shell, module interfaces, build system, and documentation are in place. Maintenance features are planned and intentionally not implemented yet.
+> **Status:** Early working application. The current UI includes system monitoring, storage scans, temporary-file cleanup, power management, and network tools. Startup-app inspection and battery health reporting are not implemented yet.
 
 ## Objectives
 
@@ -30,15 +30,15 @@ MyPCManager/
 │   ├── main.c                       # wWinMain entry point
 │   ├── app/
 │   │   ├── application.c            # App lifecycle and message loop
-│   │   └── window.c                 # Minimal native Win32 main window
+│   │   └── window.c                 # Main window, tabs, controls, and UI event handling
 │   ├── modules/
 │   │   ├── power.c                  # Shutdown, restart, countdown, cancel
 │   │   ├── cleaner.c                # Safe temp-file preview and cleanup
-│   │   ├── storage.c                # Logical volume capacity inspection
+│   │   ├── storage.c                # Volume capacity and read-only folder scans
 │   │   ├── monitor.c                # CPU, RAM, and disk usage sampling
-│   │   ├── battery.c                # Battery status and health reporting
+│   │   ├── battery.c                # Battery presence, AC state, and charge status
 │   │   ├── network.c                # Network diagnostics and DNS helpers
-│   │   ├── maintenance.c            # Maintenance & startup app inspection
+│   │   ├── maintenance.c            # Startup app inspection (stub)
 │   │   └── logger.c                 # Activity logging and history
 │   └── platform/
 │       └── windows/
@@ -48,16 +48,11 @@ MyPCManager/
 │   ├── app/                         # Application and window headers
 │   ├── modules/                     # Independent module headers
 │   └── platform/                    # Windows platform helper headers
-├── tests/
-│   ├── unit/                        # Unit tests (future)
-│   └── integration/                 # Integration tests (future)
-├── assets/
-│   └── icons/                       # Application icons and resources (future)
 ├── docs/
 │   ├── ARCHITECTURE.md              # Design and module boundaries
 │   ├── DEVELOPMENT.md               # WSL, MinGW-w64, build, debug, Git guide
 │   └── SECURITY.md                  # Safety, privilege, and privacy policy
-├── scripts/                         # Helper build/packaging scripts (future)
+├── scripts/                         # Reserved for helper scripts
 ├── build/                           # Build output (PCManager.exe, ignored by Git)
 ├── .gitignore
 ├── Makefile
@@ -99,15 +94,16 @@ To run the built executable from WSL on Windows:
 ./build/PCManager.exe
 ```
 
-## Planned Features
+## Current Features
 
-- **Power management:** Shutdown, restart, countdown timer, and cancellation.
-- **Storage management:** Drive capacity inspection and safe temporary-file cleanup (preview + confirmation).
-- **System monitoring:** Lightweight CPU, RAM, and disk usage metrics.
-- **Battery reporting:** Charge status, AC state, and battery capacity/health metrics on laptops.
-- **Network tools:** Adapter/connectivity diagnostics and safe DNS cache flushing/management.
-- **Windows maintenance:** Read-only startup application inspection and routine checks.
-- **Maintenance history:** Local, bounded, privacy-aware activity log.
+- **Power management:** Confirmed shutdown/restart scheduling, immediate actions, and cancellation.
+- **Storage:** Drive capacity listing and read-only folder scans with largest-file summaries.
+- **Cleanup:** Preview and confirmed cleanup for selected temporary locations and the Recycle Bin.
+- **Monitoring:** CPU, memory, system-drive, and basic battery status.
+- **Network:** Adapter details, user-requested ICMP and DNS checks, and confirmed DNS cache flushing.
+- **Logging:** Local activity summaries with a bounded log file.
+
+Startup-app inspection and battery capacity/health reporting remain planned.
 
 ## License
 

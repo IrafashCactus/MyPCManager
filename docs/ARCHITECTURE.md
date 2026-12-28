@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the initial architecture of **My PC Manager** and the conventions that keep its codebase maintainable as features are added.
+This document describes the current architecture of **My PC Manager** and the conventions used as features are added.
 
 ## Architectural Goals
 
@@ -55,9 +55,9 @@ This document describes the initial architecture of **My PC Manager** and the co
 | `cleaner` | `include/modules/cleaner.h` | Performs read-only preview scans of safe temp directories and executes deletion only after explicit confirmation. |
 | `storage` | `include/modules/storage.h` | Enumerates logical drives and queries total/free space. |
 | `monitor` | `include/modules/monitor.h` | Samples CPU, RAM, and disk usage without heavy background polling. |
-| `battery` | `include/modules/battery.h` | Reads battery presence, charging state, charge percentage, and capacity metrics. |
-| `network` | `include/modules/network.h` | Runs non-destructive diagnostics and safe DNS operations (e.g., cache flush). |
-| `maintenance` | `include/modules/maintenance.h` | Enumerates startup applications and performs read-only Windows maintenance checks. |
+| `battery` | `include/modules/battery.h` | Reads battery presence, charging state, and charge percentage. Capacity health metrics are not implemented. |
+| `network` | `include/modules/network.h` | Lists adapters, tests IPv4 connectivity and DNS resolution, and flushes the DNS cache. |
+| `maintenance` | `include/modules/maintenance.h` | Startup application listing is declared but currently returns `MPM_ERR_NOT_IMPLEMENTED`. |
 | `logger` | `include/modules/logger.h` | Records structured maintenance events to a runtime-resolved, size-bounded log file. |
 | `windows_utils` | `include/platform/windows_utils.h` | Centralizes reusable Win32 helpers such as `FormatMessageW` error formatting. |
 
@@ -66,13 +66,13 @@ This document describes the initial architecture of **My PC Manager** and the co
 - **Common contract (`include/common.h`):** Defines `MpmStatus` and `mpm_status_to_string()`. Modules must not include headers from `src/app/` or `include/app/`.
 - **Data ownership:** Callers allocate output structs or buffers and pass them by pointer alongside buffer capacities. Modules do not leak hidden heap allocations back to the UI layer.
 - **UI decoupling:** Feature modules never create message boxes or assume UI state. The `app/` layer translates `MpmStatus` results into user-facing dialogs or views.
-- **Honest stubs during scaffolding:** Unimplemented module functions explicitly return `MPM_ERR_NOT_IMPLEMENTED` rather than faking success.
+- **Honest stubs:** Unimplemented module functions return `MPM_ERR_NOT_IMPLEMENTED` rather than faking success.
 
 ## Windows API Integration
 
 - **Unicode throughout:** Compiled with `-DUNICODE -D_UNICODE`, using wide-character (`W`) Win32 APIs and `wWinMain` (`-municode`).
 - **Lean headers:** Compiled with `-DWIN32_LEAN_AND_MEAN` and `-D_WIN32_WINNT=0x0A00` (Windows 10/11 target).
-- **Minimal link footprint:** Currently links only `user32` and `kernel32`, with `-static-libgcc` so the resulting executable does not depend on external MinGW runtime DLLs. Additional Windows system libraries (such as `iphlpapi` or `shell32`) should only be added when a module actually uses them.
+- **Native system libraries:** The Makefile links the Windows libraries used by the current UI and modules, including `shell32`, `iphlpapi`, `ws2_32`, and `dnsapi`, with `-static-libgcc`.
 - **Dynamic paths only:** Future file and log operations must resolve paths at runtime (`GetTempPathW`, `SHGetKnownFolderPath`) rather than hardcoding drive letters or usernames.
 
 ## Coding Conventions

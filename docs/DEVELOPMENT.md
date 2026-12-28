@@ -59,7 +59,7 @@ file build/PCManager.exe
 x86_64-w64-mingw32-objdump -p build/PCManager.exe | grep "DLL Name"
 ```
 
-Expected output shows a `PE32+ executable (GUI) x86-64, for MS Windows` importing only standard Windows system DLLs (`KERNEL32.dll`, `USER32.dll`, and the C runtime `msvcrt.dll`).
+The executable should be a `PE32+ executable (GUI) x86-64`. Imported DLLs vary with the APIs linked by the Makefile; they should be Windows system libraries. This inspection does not replace running the application on Windows.
 
 ## Debugging
 
@@ -90,5 +90,5 @@ Expected output shows a `PE32+ executable (GUI) x86-64, for MS Windows` importin
 1. Add declarations and doc comments in `include/modules/<name>.h`.
 2. Add the implementation in `src/modules/<name>.c`.
 3. Register the `.c` file in `SRCS` inside the `Makefile`.
-4. Add focused unit tests under `tests/unit/` once the test harness is introduced.
+4. Add focused tests when a test harness is available.
 5. Update `docs/ARCHITECTURE.md` if module boundaries change.

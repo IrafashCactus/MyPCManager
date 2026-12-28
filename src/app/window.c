@@ -24,6 +24,7 @@
 #define MPM_ID_TAB_STORAGE         901
 #define MPM_ID_TAB_POWER           902
 #define MPM_ID_TAB_CLEANER         903
+#define MPM_ID_TAB_NETWORK         904
 
 #define MPM_ID_STORAGE_BROWSE      1001
 #define MPM_ID_STORAGE_SCAN        1002
@@ -45,10 +46,16 @@
 #define MPM_ID_CLEANER_CLEAN       3005
 #define MPM_ID_CLEANER_CANCEL      3006
 
+#define MPM_ID_NET_REFRESH         4001
+#define MPM_ID_NET_PING            4002
+#define MPM_ID_NET_DNS             4003
+#define MPM_ID_NET_FLUSH           4004
+
 #define MPM_WM_SCAN_PROGRESS       (WM_APP + 1)
 #define MPM_WM_SCAN_DONE           (WM_APP + 2)
 #define MPM_WM_CLEANER_PROGRESS    (WM_APP + 3)
 #define MPM_WM_CLEANER_DONE        (WM_APP + 4)
+#define MPM_WM_NET_DONE            (WM_APP + 5)
 
 static const wchar_t *const MPM_WINDOW_CLASS_NAME = L"MyPCManagerMainWindow";
 
@@ -92,6 +99,7 @@ static void mpm_window_update_view_visibility(MpmWindow *window) {
     int show_storage = (window->active_view == MPM_VIEW_STORAGE);
     int show_power = (window->active_view == MPM_VIEW_POWER);
     int show_cleaner = (window->active_view == MPM_VIEW_CLEANER);
+    int show_network = (window->active_view == MPM_VIEW_NETWORK);
 
     if (window->tab_storage_button != NULL) {
         EnableWindow(window->tab_storage_button, !show_storage);
@@ -101,6 +109,9 @@ static void mpm_window_update_view_visibility(MpmWindow *window) {
     }
     if (window->tab_cleaner_button != NULL) {
         EnableWindow(window->tab_cleaner_button, !show_cleaner);
+    }
+    if (window->tab_network_button != NULL) {
+        EnableWindow(window->tab_network_button, !show_network);
     }
 
     /* Storage panel */
@@ -138,6 +149,20 @@ static void mpm_window_update_view_visibility(MpmWindow *window) {
     mpm_show_ctrl(window->cleaner_cancel_button, show_cleaner);
     mpm_show_ctrl(window->cleaner_status_label, show_cleaner);
     mpm_show_ctrl(window->cleaner_report_edit, show_cleaner);
+
+    /* Network panel */
+    mpm_show_ctrl(window->net_heading, show_network);
+    mpm_show_ctrl(window->net_adapters_edit, show_network);
+    mpm_show_ctrl(window->net_ip_label, show_network);
+    mpm_show_ctrl(window->net_ip_edit, show_network);
+    mpm_show_ctrl(window->net_host_label, show_network);
+    mpm_show_ctrl(window->net_host_edit, show_network);
+    mpm_show_ctrl(window->net_refresh_button, show_network);
+    mpm_show_ctrl(window->net_ping_button, show_network);
+    mpm_show_ctrl(window->net_dns_button, show_network);
+    mpm_show_ctrl(window->net_flush_button, show_network);
+    mpm_show_ctrl(window->net_status_label, show_network);
+    mpm_show_ctrl(window->net_results_edit, show_network);
 }
 
 static int mpm_panel_top_y(void) {
@@ -338,6 +363,9 @@ static void mpm_window_layout_tabs(MpmWindow *window) {
     if (window->tab_cleaner_button != NULL) {
         MoveWindow(window->tab_cleaner_button, pad + (tab_w + gap) * 2, y, tab_w, MPM_TAB_BAR_HEIGHT - 2, TRUE);
     }
+    if (window->tab_network_button != NULL) {
+        MoveWindow(window->tab_network_button, pad + (tab_w + gap) * 3, y, tab_w, MPM_TAB_BAR_HEIGHT - 2, TRUE);
+    }
 }
 
 static void mpm_window_create_tabs(HWND hwnd, MpmWindow *window) {
@@ -361,9 +389,16 @@ static void mpm_window_create_tabs(HWND hwnd, MpmWindow *window) {
         0, 0, 0, 0,
         hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_CLEANER, window->instance, NULL);
 
+    window->tab_network_button = CreateWindowExW(
+        0, L"BUTTON", L"Network Tools",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_TAB_NETWORK, window->instance, NULL);
+
     mpm_window_apply_font(window->tab_storage_button, font);
     mpm_window_apply_font(window->tab_power_button, font);
     mpm_window_apply_font(window->tab_cleaner_button, font);
+    mpm_window_apply_font(window->tab_network_button, font);
     mpm_window_layout_tabs(window);
 }
 
@@ -1647,6 +1682,352 @@ static void mpm_window_stop_cleaner_thread(MpmWindow *window) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Network Tools helpers                                                      */
+/* -------------------------------------------------------------------------- */
+
+static void mpm_window_populate_adapters(MpmWindow *window) {
+    MpmNetworkAdapter adapters[32];
+    size_t count = 0;
+    size_t i;
+    wchar_t *text;
+    const size_t text_cap = 16384;
+    MpmStatus status;
+
+    if (window == NULL || window->net_adapters_edit == NULL) {
+        return;
+    }
+
+    text = (wchar_t *)malloc(text_cap * sizeof(wchar_t));
+    if (text == NULL) {
+        SetWindowTextW(window->net_adapters_edit, L"Out of memory loading adapters.");
+        return;
+    }
+    text[0] = L'\0';
+
+    status = mpm_network_list_adapters(adapters, 32, &count);
+    if (status != MPM_OK) {
+        SetWindowTextW(window->net_adapters_edit, L"Failed to query Windows network adapters.");
+        SetWindowTextW(window->net_status_label, L"Adapter enumeration failed.");
+        free(text);
+        return;
+    }
+
+    if (count == 0) {
+        SetWindowTextW(window->net_adapters_edit, L"No network adapters found.");
+        SetWindowTextW(window->net_status_label, L"No adapters detected.");
+        free(text);
+        return;
+    }
+
+    for (i = 0; i < count; ++i) {
+        const MpmNetworkAdapter *a = &adapters[i];
+        const wchar_t *state_tag;
+        wchar_t entry[1024];
+
+        if (!a->is_connected) {
+            state_tag = a->is_virtual ? L"Disconnected (Virtual)" : L"Disconnected";
+        } else if (a->is_virtual) {
+            state_tag = L"Connected (Virtual)";
+        } else if (a->has_gateway) {
+            state_tag = L"Connected (Active)";
+        } else {
+            state_tag = L"Connected (Local only)";
+        }
+
+        swprintf(entry,
+                 sizeof(entry) / sizeof(entry[0]),
+                 L"%ls  [%ls | %ls]\r\n"
+                 L"  Description: %ls\r\n"
+                 L"  IPv4: %ls   |   Mask: %ls   |   Gateway: %ls\r\n"
+                 L"  DNS: %ls   |   MAC: %ls\r\n\r\n",
+                 a->friendly_name[0] ? a->friendly_name : L"(Unnamed)",
+                 state_tag,
+                 a->type_name,
+                 a->description[0] ? a->description : L"Unavailable",
+                 a->ipv4_address[0] ? a->ipv4_address : L"Unavailable",
+                 a->subnet_mask[0] ? a->subnet_mask : L"Unavailable",
+                 a->default_gateway[0] ? a->default_gateway : L"None",
+                 a->dns_servers[0] ? a->dns_servers : L"None",
+                 a->mac_address[0] ? a->mac_address : L"Unavailable");
+        append_wstr(text, text_cap, entry);
+    }
+
+    SetWindowTextW(window->net_adapters_edit, text);
+    {
+        wchar_t msg[128];
+        swprintf(msg, sizeof(msg) / sizeof(msg[0]), L"Loaded %zu adapter(s).", count);
+        SetWindowTextW(window->net_status_label, msg);
+    }
+    window->net_adapters_loaded = 1;
+    free(text);
+}
+
+static void mpm_window_set_net_buttons(MpmWindow *window, int running) {
+    EnableWindow(window->net_refresh_button, !running);
+    EnableWindow(window->net_ping_button, !running);
+    EnableWindow(window->net_dns_button, !running);
+    EnableWindow(window->net_flush_button, !running);
+}
+
+static DWORD WINAPI mpm_net_thread_proc(LPVOID param) {
+    MpmWindow *window = (MpmWindow *)param;
+    MpmNetworkTestResult local_result;
+    MpmStatus status;
+
+    memset(&local_result, 0, sizeof(local_result));
+
+    if (window->net_mode_dns) {
+        status = mpm_network_test_dns(window->net_target_copy, &local_result);
+    } else {
+        status = mpm_network_test_connectivity(window->net_target_copy,
+                                               3000,
+                                               &local_result);
+    }
+
+    if (window->net_cs_ready) {
+        EnterCriticalSection(&window->net_cs);
+        window->net_shared_result = local_result;
+        window->net_final_status = status;
+        LeaveCriticalSection(&window->net_cs);
+    }
+
+    PostMessageW(window->handle, MPM_WM_NET_DONE, 0, 0);
+    return 0;
+}
+
+static void mpm_window_start_net_test(MpmWindow *window, int is_dns) {
+    HWND input_ctrl;
+    wchar_t target[MPM_NET_DESC_MAX];
+    size_t len;
+
+    if (window->net_running || !window->net_cs_ready) {
+        return;
+    }
+
+    input_ctrl = is_dns ? window->net_host_edit : window->net_ip_edit;
+    target[0] = L'\0';
+    GetWindowTextW(input_ctrl, target, MPM_NET_DESC_MAX);
+    if (target[0] == L'\0') {
+        SetWindowTextW(window->net_status_label,
+                       is_dns ? L"Enter a hostname to resolve (e.g., example.com)."
+                              : L"Enter an IPv4 address to test (e.g., 1.1.1.1).");
+        return;
+    }
+
+    len = wcslen(target);
+    if (len >= MPM_NET_DESC_MAX) {
+        len = MPM_NET_DESC_MAX - 1;
+    }
+    memcpy(window->net_target_copy, target, len * sizeof(wchar_t));
+    window->net_target_copy[len] = L'\0';
+
+    window->net_mode_dns = is_dns;
+    window->net_running = 1;
+    mpm_window_set_net_buttons(window, 1);
+    SetWindowTextW(window->net_status_label,
+                   is_dns ? L"Running DNS resolution test..."
+                          : L"Running connectivity test (ICMP, up to 3 s)...");
+
+    window->net_thread = CreateThread(NULL, 0, mpm_net_thread_proc, window, 0, NULL);
+    if (window->net_thread == NULL) {
+        window->net_running = 0;
+        mpm_window_set_net_buttons(window, 0);
+        SetWindowTextW(window->net_status_label, L"Failed to start network test thread.");
+    }
+}
+
+static void mpm_window_handle_flush_dns(MpmWindow *window) {
+    MpmStatus status;
+
+    if (window->net_running) {
+        return;
+    }
+
+    if (MessageBoxW(window->handle,
+                    L"Flush the Windows DNS resolver cache?\r\n\r\n"
+                    L"This clears cached hostname lookups only.\r\n"
+                    L"It does NOT change your DNS server settings or disconnect your network.",
+                    MPM_APP_NAME,
+                    MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
+        SetWindowTextW(window->net_status_label, L"DNS flush cancelled by user.");
+        return;
+    }
+
+    status = mpm_network_flush_dns();
+    if (status == MPM_OK) {
+        SetWindowTextW(window->net_status_label,
+                       L"DNS resolver cache flushed (DNS server settings unchanged).");
+        SetWindowTextW(window->net_results_edit,
+                       L"DNS Cache Flush\r\n"
+                       L"----------------------------------------------------------------------\r\n"
+                       L"Result: Success — Windows DNS resolver cache cleared.\r\n\r\n"
+                       L"Note: Flushing the cache does NOT change your configured DNS servers,\r\n"
+                       L"adapter settings, or Winsock state.");
+    } else {
+        SetWindowTextW(window->net_status_label,
+                       L"Failed to flush Windows DNS resolver cache.");
+        SetWindowTextW(window->net_results_edit,
+                       L"DNS Cache Flush\r\n"
+                       L"----------------------------------------------------------------------\r\n"
+                       L"Result: Failed — Windows reported an error clearing the DNS cache.");
+    }
+}
+
+static void mpm_window_stop_net_thread(MpmWindow *window) {
+    if (window->net_thread != NULL) {
+        WaitForSingleObject(window->net_thread, INFINITE);
+        CloseHandle(window->net_thread);
+        window->net_thread = NULL;
+    }
+    window->net_running = 0;
+}
+
+static void mpm_window_layout_net_controls(MpmWindow *window,
+                                           int client_width,
+                                           int client_height) {
+    int pad = MPM_WINDOW_PADDING_PX;
+    int inner_w = client_width - (pad * 2);
+    int y = mpm_panel_top_y();
+    int adapters_h = 166;
+    int results_h;
+    int x;
+
+    if (inner_w < 300) {
+        inner_w = 300;
+    }
+
+    MoveWindow(window->net_heading, pad, y, inner_w, 20, TRUE);
+    y += 22;
+
+    MoveWindow(window->net_adapters_edit, pad, y, inner_w, adapters_h, TRUE);
+    y += adapters_h + 10;
+
+    x = pad;
+    MoveWindow(window->net_ip_label, x, y + 4, 24, 18, TRUE);
+    x += 28;
+    MoveWindow(window->net_ip_edit, x, y, 130, 24, TRUE);
+    x += 144;
+    MoveWindow(window->net_host_label, x, y + 4, 38, 18, TRUE);
+    x += 42;
+    MoveWindow(window->net_host_edit, x, y, 180, 24, TRUE);
+    y += 32;
+
+    x = pad;
+    MoveWindow(window->net_refresh_button, x, y, 120, 26, TRUE);
+    x += 128;
+    MoveWindow(window->net_ping_button, x, y, 124, 26, TRUE);
+    x += 132;
+    MoveWindow(window->net_dns_button, x, y, 90, 26, TRUE);
+    x += 98;
+    MoveWindow(window->net_flush_button, x, y, 132, 26, TRUE);
+    y += 34;
+
+    MoveWindow(window->net_status_label, pad, y, inner_w, 20, TRUE);
+    y += 22;
+
+    results_h = client_height - y - pad;
+    if (results_h < 76) {
+        results_h = 76;
+    }
+    MoveWindow(window->net_results_edit, pad, y, inner_w, results_h, TRUE);
+}
+
+static void mpm_window_create_net_controls(HWND hwnd, MpmWindow *window) {
+    HGDIOBJ font = GetStockObject(DEFAULT_GUI_FONT);
+    RECT client;
+
+    window->net_heading = CreateWindowExW(
+        0, L"STATIC",
+        L"Network Tools  —  Adapters, Read-Only Diagnostics & DNS Cache Flush",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->net_adapters_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL |
+            ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->net_ip_label = CreateWindowExW(
+        0, L"STATIC", L"IP:",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->net_ip_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"1.1.1.1",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->net_host_label = CreateWindowExW(
+        0, L"STATIC", L"Host:",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->net_host_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"example.com",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->net_refresh_button = CreateWindowExW(
+        0, L"BUTTON", L"Refresh Adapters",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_NET_REFRESH, window->instance, NULL);
+
+    window->net_ping_button = CreateWindowExW(
+        0, L"BUTTON", L"Test Connectivity",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_NET_PING, window->instance, NULL);
+
+    window->net_dns_button = CreateWindowExW(
+        0, L"BUTTON", L"Test DNS",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_NET_DNS, window->instance, NULL);
+
+    window->net_flush_button = CreateWindowExW(
+        0, L"BUTTON", L"Flush DNS Cache...",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 0, 0,
+        hwnd, (HMENU)(INT_PTR)MPM_ID_NET_FLUSH, window->instance, NULL);
+
+    window->net_status_label = CreateWindowExW(
+        0, L"STATIC", L"Ready. Flushing DNS does not change DNS server settings.",
+        WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    window->net_results_edit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+        0, 0, 0, 0,
+        hwnd, NULL, window->instance, NULL);
+
+    mpm_window_apply_font(window->net_heading, font);
+    mpm_window_apply_font(window->net_adapters_edit, font);
+    mpm_window_apply_font(window->net_ip_label, font);
+    mpm_window_apply_font(window->net_ip_edit, font);
+    mpm_window_apply_font(window->net_host_label, font);
+    mpm_window_apply_font(window->net_host_edit, font);
+    mpm_window_apply_font(window->net_refresh_button, font);
+    mpm_window_apply_font(window->net_ping_button, font);
+    mpm_window_apply_font(window->net_dns_button, font);
+    mpm_window_apply_font(window->net_flush_button, font);
+    mpm_window_apply_font(window->net_status_label, font);
+    mpm_window_apply_font(window->net_results_edit, font);
+
+    GetClientRect(hwnd, &client);
+    mpm_window_layout_net_controls(window, client.right, client.bottom);
+}
+
+/* -------------------------------------------------------------------------- */
 /* Window procedure & lifecycle                                               */
 /* -------------------------------------------------------------------------- */
 
@@ -1675,6 +2056,8 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 window->scan_cs_ready = 1;
                 InitializeCriticalSection(&window->cleaner_cs);
                 window->cleaner_cs_ready = 1;
+                InitializeCriticalSection(&window->net_cs);
+                window->net_cs_ready = 1;
 
                 mpm_monitor_init_cpu_sampler(&window->cpu_sampler);
                 mpm_window_refresh_metrics(window);
@@ -1690,6 +2073,7 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 mpm_window_create_storage_controls(hwnd, window);
                 mpm_window_create_power_controls(hwnd, window);
                 mpm_window_create_cleaner_controls(hwnd, window);
+                mpm_window_create_net_controls(hwnd, window);
                 mpm_window_update_view_visibility(window);
             }
             return 0;
@@ -1702,6 +2086,7 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 mpm_window_layout_storage_controls(window, cw, ch);
                 mpm_window_layout_power_controls(window, cw);
                 mpm_window_layout_cleaner_controls(window, cw, ch);
+                mpm_window_layout_net_controls(window, cw, ch);
             }
             return 0;
 
@@ -1719,6 +2104,13 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     case MPM_ID_TAB_CLEANER:
                         window->active_view = MPM_VIEW_CLEANER;
                         mpm_window_update_view_visibility(window);
+                        return 0;
+                    case MPM_ID_TAB_NETWORK:
+                        window->active_view = MPM_VIEW_NETWORK;
+                        mpm_window_update_view_visibility(window);
+                        if (!window->net_adapters_loaded) {
+                            mpm_window_populate_adapters(window);
+                        }
                         return 0;
                     case MPM_ID_STORAGE_BROWSE:
                         mpm_window_pick_folder(window);
@@ -1754,6 +2146,18 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                         return 0;
                     case MPM_ID_CLEANER_CANCEL:
                         mpm_window_cancel_cleaner(window);
+                        return 0;
+                    case MPM_ID_NET_REFRESH:
+                        mpm_window_populate_adapters(window);
+                        return 0;
+                    case MPM_ID_NET_PING:
+                        mpm_window_start_net_test(window, 0);
+                        return 0;
+                    case MPM_ID_NET_DNS:
+                        mpm_window_start_net_test(window, 1);
+                        return 0;
+                    case MPM_ID_NET_FLUSH:
+                        mpm_window_handle_flush_dns(window);
                         return 0;
                     default:
                         break;
@@ -1926,6 +2330,38 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
             }
             return 0;
 
+        case MPM_WM_NET_DONE:
+            if (window != NULL && window->net_cs_ready) {
+                MpmNetworkTestResult res;
+                wchar_t text[1200];
+
+                mpm_window_stop_net_thread(window);
+
+                EnterCriticalSection(&window->net_cs);
+                res = window->net_shared_result;
+                LeaveCriticalSection(&window->net_cs);
+
+                mpm_window_set_net_buttons(window, 0);
+                SetWindowTextW(window->net_status_label, res.summary);
+
+                swprintf(text,
+                         sizeof(text) / sizeof(text[0]),
+                         L"%ls\r\n"
+                         L"----------------------------------------------------------------------\r\n"
+                         L"Target: %ls\r\n"
+                         L"Result: %ls\r\n"
+                         L"Approx. Time: %u ms\r\n\r\n"
+                         L"%ls",
+                         window->net_mode_dns ? L"DNS Resolution Test"
+                                              : L"Connectivity Test (ICMP)",
+                         res.target,
+                         res.summary,
+                         (unsigned int)res.elapsed_ms,
+                         res.details);
+                SetWindowTextW(window->net_results_edit, text);
+            }
+            return 0;
+
         case WM_CTLCOLORSTATIC:
             if (window != NULL) {
                 HWND ctrl = (HWND)lparam;
@@ -1942,7 +2378,11 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                     ctrl == window->cleaner_user_temp_check ||
                     ctrl == window->cleaner_win_temp_check ||
                     ctrl == window->cleaner_recycle_check ||
-                    ctrl == window->cleaner_status_label) {
+                    ctrl == window->cleaner_status_label ||
+                    ctrl == window->net_heading ||
+                    ctrl == window->net_ip_label ||
+                    ctrl == window->net_host_label ||
+                    ctrl == window->net_status_label) {
                     HDC hdc_static = (HDC)wparam;
                     SetBkMode(hdc_static, TRANSPARENT);
                     SetTextColor(hdc_static, GetSysColor(COLOR_WINDOWTEXT));
@@ -1988,6 +2428,7 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 }
                 mpm_window_stop_scan_thread(window);
                 mpm_window_stop_cleaner_thread(window);
+                mpm_window_stop_net_thread(window);
                 mpm_cleaner_plan_free(&window->cleaner_plan);
                 mpm_cleaner_plan_free(&window->cleaner_pending_plan);
                 if (window->scan_cs_ready) {
@@ -1997,6 +2438,10 @@ static LRESULT CALLBACK mpm_window_proc(HWND hwnd,
                 if (window->cleaner_cs_ready) {
                     DeleteCriticalSection(&window->cleaner_cs);
                     window->cleaner_cs_ready = 0;
+                }
+                if (window->net_cs_ready) {
+                    DeleteCriticalSection(&window->net_cs);
+                    window->net_cs_ready = 0;
                 }
                 window->handle = NULL;
             }

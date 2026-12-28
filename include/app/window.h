@@ -12,6 +12,7 @@
 #include "modules/battery.h"
 #include "modules/cleaner.h"
 #include "modules/monitor.h"
+#include "modules/network.h"
 #include "modules/power.h"
 #include "modules/storage.h"
 
@@ -21,7 +22,8 @@
 typedef enum MpmViewId {
     MPM_VIEW_STORAGE = 0,
     MPM_VIEW_POWER,
-    MPM_VIEW_CLEANER
+    MPM_VIEW_CLEANER,
+    MPM_VIEW_NETWORK
 } MpmViewId;
 
 /**
@@ -41,6 +43,7 @@ typedef struct MpmWindow {
     HWND tab_storage_button;
     HWND tab_power_button;
     HWND tab_cleaner_button;
+    HWND tab_network_button;
 
     /* System Monitor state */
     MpmCpuSampler cpu_sampler;
@@ -108,6 +111,30 @@ typedef struct MpmWindow {
     MpmCleanupPlan cleaner_plan;
     MpmCleanupPlan cleaner_pending_plan;
     MpmCleanupSummary cleaner_shared_summary;
+
+    /* Network Tools child controls & worker state */
+    HWND net_heading;
+    HWND net_adapters_edit;
+    HWND net_ip_label;
+    HWND net_ip_edit;
+    HWND net_host_label;
+    HWND net_host_edit;
+    HWND net_refresh_button;
+    HWND net_ping_button;
+    HWND net_dns_button;
+    HWND net_flush_button;
+    HWND net_status_label;
+    HWND net_results_edit;
+    int net_adapters_loaded;
+
+    CRITICAL_SECTION net_cs;
+    int net_cs_ready;
+    HANDLE net_thread;
+    int net_running;
+    int net_mode_dns; /* 0 = ICMP connectivity, 1 = DNS lookup */
+    wchar_t net_target_copy[MPM_NET_DESC_MAX];
+    MpmStatus net_final_status;
+    MpmNetworkTestResult net_shared_result;
 } MpmWindow;
 
 /**

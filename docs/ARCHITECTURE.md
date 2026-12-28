@@ -27,7 +27,12 @@ the window, and the registered class.
 
 The old `src/app/application.c` and `src/app/window.c` implementation remains in
 the repository for reference and preservation, but it is intentionally excluded
-from the new executable target.
+from the new executable target. It is archived legacy code: it is not used by
+`wWinMain`, `mpm_imgui_host_run`, or any Makefile target. Preserve it only until
+another stable branch or external integration is explicitly needed; do not add
+it back to the executable target. Safe removal would require first confirming
+there are no out-of-repository consumers, then deleting both files and their
+headers under `include/app/` that no executable source uses.
 
 ## Module boundary and ownership
 

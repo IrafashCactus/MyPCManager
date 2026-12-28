@@ -1,0 +1,100 @@
+name: Windows build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MSYS2 MinGW toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-binutils
+            mingw-w64-x86_64-make
+
+      - name: Debug build
+        run: mingw32-make debug CC=gcc CXX=g++ WINDRES=windres
+
+      - name: Release build
+        run: mingw32-make release CC=gcc CXX=g++ WINDRES=windres
+
+      - name: Build interoperability smoke test
+        run: mingw32-make interop-check CC=gcc CXX=g++ WINDRES=windres
+
+      - name: Build unit smoke test
+        run: mingw32-make unit-check CC=gcc CXX=g++ WINDRES=windres
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          & .\build\obj\unit\power_cleaner_smoke.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run interoperability smoke test
+        shell: pwsh
+        run: |
+          & .\build\obj\interop\CxxLinkSmoke.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify executable artifacts
+        shell: pwsh
+        run: |
+          $files = @(
+            ".\build\PCManager.exe",
+            ".\build\obj\debug\PCManager.exe",
+            ".\build\obj\release\PCManager.exe"
+          )
+          foreach ($file in $files) {
+            if (-not (Test-Path $file)) { throw "Missing artifact: $file" }
+            $item = Get-Item $file
+            if ($item.Length -le 0) { throw "Empty artifact: $file" }
+          }
+
+      - name: Smoke test release executable
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath "$PWD\build\PCManager.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($process.HasExited) {
+            throw "PCManager exited during smoke test with code $($process.ExitCode)"
+          }
+          if (-not $process.CloseMainWindow()) {
+            $process.Kill($true)
+            throw "Could not request PCManager window closure"
+          }
+          if (-not $process.WaitForExit(10000)) {
+            $process.Kill($true)
+            throw "PCManager did not shut down within 10 seconds"
+          }
+          if ($process.ExitCode -ne 0) {
+            throw "PCManager shutdown returned code $($process.ExitCode)"
+          }
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: shine-cactus-windows-release
+          if-no-files-found: error
+          path: |
+            build/PCManager.exe
+            build/obj/debug/PCManager.exe
+            build/obj/release/PCManager.exe

@@ -380,6 +380,8 @@ void start_maintenance_worker(AppState &app, int kind) {
     }
     if (app.maintenance_worker.joinable()) app.maintenance_worker.join();
     app.maintenance_worker = std::thread([&app, kind]() {
+        const HRESULT com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const bool com_initialized = SUCCEEDED(com_result);
         MpmStatus status = MPM_OK;
         if (kind == 1) {
             MpmProcessInfo entries[kProcessCapacity]{};
@@ -405,6 +407,7 @@ void start_maintenance_worker(AppState &app, int kind) {
         app.maintenance_status = status;
         app.maintenance_running = false;
         app.maintenance_done = true;
+        if (com_initialized) CoUninitialize();
     });
 }
 

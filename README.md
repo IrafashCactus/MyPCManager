@@ -120,6 +120,9 @@ and dashboard branding, so the app does not need loose image files at runtime.
 
 Network throughput is intentionally unavailable because no throughput API is exposed by the current module. Battery capacity health is unavailable on devices that do not report design/full-charge capacity through Windows.
 
+See [Windows release validation](docs/RELEASE_VALIDATION.md) and the
+[Windows test checklist](docs/WINDOWS_TEST_CHECKLIST.md) for real-system testing.
+
 ## License
 
 Licensed under the [MIT License](LICENSE).

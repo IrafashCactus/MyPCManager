@@ -10,6 +10,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Basic battery status information reported by Windows.
  */
@@ -37,5 +41,9 @@ typedef struct MpmBatteryInfo {
  *         MPM_ERR_SYSTEM if GetSystemPowerStatus() fails.
  */
 MpmStatus mpm_battery_query(MpmBatteryInfo *info);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_MODULES_BATTERY_H */

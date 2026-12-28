@@ -11,6 +11,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Stores the previous CPU timing sample for delta calculation.
  *
@@ -69,5 +73,9 @@ void mpm_monitor_init_cpu_sampler(MpmCpuSampler *sampler);
  */
 MpmStatus mpm_monitor_sample(MpmCpuSampler *sampler,
                              MpmSystemSnapshot *snapshot);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_MODULES_MONITOR_H */

@@ -12,6 +12,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Allow-listed cleanup category flags. Never includes personal user folders. */
 #define MPM_CLEAN_USER_TEMP   (1u << 0)
 #define MPM_CLEAN_WIN_TEMP    (1u << 1)
@@ -138,5 +142,9 @@ MpmStatus mpm_cleaner_preview(MpmCleanupSummary *summary);
  * @brief Legacy entry point; requires mpm_cleaner_execute_plan() with a scan.
  */
 MpmStatus mpm_cleaner_execute(int user_confirmed, MpmCleanupSummary *summary);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_MODULES_CLEANER_H */

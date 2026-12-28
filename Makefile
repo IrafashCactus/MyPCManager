@@ -1,6 +1,7 @@
 # My PC Manager — Cross-Compilation Makefile (MinGW-w64 x64)
 
 CC          := x86_64-w64-mingw32-gcc
+CXX         := x86_64-w64-mingw32-g++
 TARGET_NAME := PCManager.exe
 BUILD_DIR   := build
 TARGET      := $(BUILD_DIR)/$(TARGET_NAME)
@@ -30,6 +31,26 @@ CFLAGS      := -std=c11 -Wall -Wextra -Wpedantic $(MODE_CFLAGS) -MMD -MP
 LDFLAGS     := -mwindows -municode -static-libgcc $(MODE_LDFLAGS)
 LDLIBS      := -luser32 -lkernel32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -liphlpapi -lws2_32 -ldnsapi -lsetupapi -lpsapi
 
+# Independent compile/link check for the public C APIs from a C++17 caller.
+INTEROP_DIR      := $(BUILD_DIR)/obj/interop
+INTEROP_TARGET   := $(INTEROP_DIR)/CxxLinkSmoke.exe
+INTEROP_C_SRCS   := src/modules/power.c \
+                    src/modules/cleaner.c \
+                    src/modules/storage.c \
+                    src/modules/monitor.c \
+                    src/modules/battery.c \
+                    src/modules/network.c \
+                    src/modules/maintenance.c \
+                    src/modules/logger.c \
+                    src/platform/windows/windows_utils.c
+INTEROP_CPP_SRCS := tests/interop/cxx_link_smoke.cpp
+INTEROP_C_OBJS   := $(patsubst %.c,$(INTEROP_DIR)/%.o,$(INTEROP_C_SRCS))
+INTEROP_CPP_OBJS := $(patsubst %.cpp,$(INTEROP_DIR)/%.o,$(INTEROP_CPP_SRCS))
+INTEROP_OBJS     := $(INTEROP_C_OBJS) $(INTEROP_CPP_OBJS)
+INTEROP_DEPS     := $(INTEROP_OBJS:.o=.d)
+INTEROP_CFLAGS   := -std=c11 -Wall -Wextra -Wpedantic -O0 -MMD -MP
+INTEROP_CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -O0 -MMD -MP
+
 SRCS := src/main.c \
         src/app/application.c \
         src/app/window.c \
@@ -46,7 +67,7 @@ SRCS := src/main.c \
 OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(SRCS))
 DEPS := $(OBJS:.o=.d)
 
-.PHONY: all debug release clean help
+.PHONY: all debug release interop-check clean help
 
 all: $(BUILD_MODE)
 
@@ -59,6 +80,21 @@ release:
 	@$(MAKE) --no-print-directory BUILD_MODE=release $(BUILD_DIR)/obj/release/$(TARGET_NAME)
 	@cp -f $(BUILD_DIR)/obj/release/$(TARGET_NAME) $(TARGET)
 	@echo "Built $(TARGET) (release)"
+
+interop-check: $(INTEROP_TARGET)
+	@echo "Built C++/C interoperability smoke check ($(INTEROP_TARGET))"
+
+$(INTEROP_TARGET): $(INTEROP_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(INTEROP_OBJS) -o $@ -static-libgcc -static-libstdc++ $(LDLIBS)
+
+$(INTEROP_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(INTEROP_CFLAGS) -c $< -o $@
+
+$(INTEROP_DIR)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(INTEROP_CXXFLAGS) -c $< -o $@
 
 $(MODE_TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
@@ -77,7 +113,8 @@ help:
 	@echo "  make          Build the optimized Windows executable ($(TARGET))"
 	@echo "  make debug    Build with debugging symbols (-g3 -O0 -DMPM_DEBUG)"
 	@echo "  make release  Build an optimized, stripped release executable"
+	@echo "  make interop-check  Compile/link C modules with a C++17 smoke test"
 	@echo "  make clean    Remove generated object files and executable"
 	@echo "  make help     Display this help message"
 
--include $(DEPS)
+-include $(DEPS) $(INTEROP_DEPS)

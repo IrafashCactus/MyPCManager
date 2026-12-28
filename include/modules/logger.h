@@ -10,6 +10,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Severity levels for logged application and maintenance events.
  */
@@ -42,5 +46,9 @@ MpmStatus mpm_logger_write(MpmLogLevel level,
  * @brief Flushes pending entries and closes logger resources.
  */
 void mpm_logger_shutdown(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_MODULES_LOGGER_H */

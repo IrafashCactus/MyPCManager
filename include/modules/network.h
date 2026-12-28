@@ -12,6 +12,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define MPM_NET_NAME_MAX     128
 #define MPM_NET_DESC_MAX     256
 #define MPM_NET_ADDR_MAX     64
@@ -100,5 +104,9 @@ MpmStatus mpm_network_flush_dns(void);
  * @brief Runs a basic connectivity diagnostic using default public target.
  */
 MpmStatus mpm_network_run_diagnostics(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_MODULES_NETWORK_H */

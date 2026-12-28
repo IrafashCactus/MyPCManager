@@ -12,6 +12,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define MPM_VOLUME_LABEL_LEN      128
 #define MPM_STORAGE_TOP_FILES_MAX 10
 #define MPM_STORAGE_NAME_MAX      260
@@ -112,5 +116,9 @@ MpmStatus mpm_storage_scan_folder(const wchar_t *folder_path,
 void mpm_storage_format_size(uint64_t bytes,
                              wchar_t *buffer,
                              size_t buffer_len);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_MODULES_STORAGE_H */

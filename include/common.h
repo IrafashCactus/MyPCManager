@@ -9,6 +9,10 @@
 #define MPM_APP_NAME        L"My PC Manager"
 #define MPM_APP_VERSION_STR L"0.1.0-dev"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Explicit return codes used across all application and module APIs.
  */
@@ -42,5 +46,9 @@ static inline const char *mpm_status_to_string(MpmStatus status) {
         default:                      return "Unknown error";
     }
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_COMMON_H */

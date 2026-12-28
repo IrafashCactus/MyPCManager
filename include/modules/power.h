@@ -12,6 +12,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Maximum timeout accepted by Windows InitiateSystemShutdownExW (10 years). */
 #define MPM_POWER_MAX_DELAY_SECONDS 315360000u
 
@@ -154,5 +158,9 @@ void mpm_power_format_error(MpmStatus status,
                             uint32_t win32_error,
                             wchar_t *buffer,
                             size_t buffer_len);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_MODULES_POWER_H */

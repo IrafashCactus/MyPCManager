@@ -12,6 +12,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Describes a single startup entry discovered on the system.
  */
@@ -76,5 +80,9 @@ MpmStatus mpm_maintenance_list_processes(MpmProcessInfo *entries,
  * and Background Intelligent Transfer Service. This does not determine whether
  * updates are available, installed, or pending. */
 MpmStatus mpm_maintenance_get_windows_update_info(MpmWindowsUpdateInfo *info);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_MODULES_MAINTENANCE_H */

@@ -11,6 +11,10 @@
 
 #include "common.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @brief Formats a Win32 error code into a human-readable wide string.
  *
@@ -22,5 +26,9 @@
 MpmStatus mpm_win32_format_error(DWORD error_code,
                                  wchar_t *buffer,
                                  size_t buffer_len);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* MPM_PLATFORM_WINDOWS_UTILS_H */

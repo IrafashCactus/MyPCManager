@@ -1482,19 +1482,21 @@ const char *kPages[] = {"Overview", "System Monitor", "Storage Scanner", "Power 
                         "Safe Cleaner", "Network Tools", "Battery", "Windows Maintenance", "Settings"};
 
 void draw_placeholder(int page) {
-    const char *notes[] = {
-        "", "", "",
-        "Power actions are planned for a later development stage.",
-        "",
-        "Network tools are planned for a later development stage.",
-        "Detailed battery information is available on the Overview dashboard.",
-        "Windows maintenance tools are planned for a later development stage.",
-        "Application preferences are not available in this build."
-    };
+    const char *note = "This page is not available in this build.";
+    if (page >= 0 && page < 9) {
+        switch (page) {
+            case 3: note = "Power actions are planned for a later development stage."; break;
+            case 5: note = "Network tools are planned for a later development stage."; break;
+            case 6: note = "Detailed battery information is available on the Overview dashboard."; break;
+            case 7: note = "Windows maintenance tools are planned for a later development stage."; break;
+            case 8: note = "Application preferences are not available in this build."; break;
+            default: note = "This page is connected."; break;
+        }
+    }
     ImGui::BeginChild("placeholder_panel", ImVec2(-1, 190), true);
     ImGui::TextDisabled("FUTURE FEATURE");
     ImGui::Spacing();
-    ImGui::TextWrapped("%s", notes[page]);
+    ImGui::TextWrapped("%s", note);
     ImGui::EndChild();
 }
 

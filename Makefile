@@ -58,6 +58,7 @@ UNIT_TARGET     := $(UNIT_DIR)/power_cleaner_smoke.exe
 UNIT_C_SRCS     := src/modules/power.c \
                    src/modules/cleaner.c \
                    src/modules/logger.c \
+                   src/modules/storage.c \
                    src/platform/windows/windows_utils.c \
                    tests/unit/power_cleaner_smoke.c
 UNIT_OBJS       := $(patsubst %.c,$(UNIT_DIR)/%.o,$(UNIT_C_SRCS))

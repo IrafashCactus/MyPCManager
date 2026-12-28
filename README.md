@@ -124,6 +124,8 @@ See [Windows release validation](docs/RELEASE_VALIDATION.md) and the
 [Windows test checklist](docs/WINDOWS_TEST_CHECKLIST.md) for real-system testing.
 Use the [Windows test report template](docs/WINDOWS_TEST_REPORT_TEMPLATE.md)
 when recording validation results.
+Review the [final release audit](docs/FINAL_RELEASE_AUDIT.md) for repository
+audit findings and remaining Windows-only validation.
 
 ## License
 

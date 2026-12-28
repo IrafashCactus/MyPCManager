@@ -7,6 +7,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <objbase.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,16 @@
 #define MPM_CLEAN_PROGRESS_MS   150u
 #define MPM_CLEAN_STACK_INIT    64u
 #define MPM_CLEAN_PLAN_INIT     128u
+
+static int cleaner_initialize_com(void) {
+    return SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+}
+
+static void cleaner_uninitialize_com(int initialized) {
+    if (initialized) {
+        CoUninitialize();
+    }
+}
 
 typedef struct MpmCleanDirStack {
     wchar_t **items;
@@ -411,6 +422,7 @@ static void query_recycle_bin(MpmCleanupPlan *plan) {
     SHQUERYRBINFO info;
     uint64_t recycle_size;
     uint64_t recycle_items;
+    int com_initialized = cleaner_initialize_com();
 
     memset(&info, 0, sizeof(info));
     info.cbSize = sizeof(info);
@@ -432,6 +444,7 @@ static void query_recycle_bin(MpmCleanupPlan *plan) {
         plan->recycle_bin_queried = 0;
         plan->preview_summary.recycle_bin_available = 0;
     }
+    cleaner_uninitialize_com(com_initialized);
 }
 
 void mpm_cleaner_plan_free(MpmCleanupPlan *plan) {
@@ -722,6 +735,7 @@ MpmStatus mpm_cleaner_execute_plan(const MpmCleanupPlan *plan,
         HRESULT hr_before;
         HRESULT hr_empty;
         HRESULT hr_after;
+        int com_initialized = cleaner_initialize_com();
 
         memset(&before, 0, sizeof(before));
         before.cbSize = sizeof(before);
@@ -759,6 +773,7 @@ MpmStatus mpm_cleaner_execute_plan(const MpmCleanupPlan *plan,
                 report->failed_count++;
             }
         }
+        cleaner_uninitialize_com(com_initialized);
     }
 
     if (on_progress != NULL) {

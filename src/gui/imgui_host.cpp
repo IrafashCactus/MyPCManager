@@ -1576,6 +1576,8 @@ LRESULT WINAPI window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
                 if (SUCCEEDED(g_app->swap_chain->ResizeBuffers(0, LOWORD(lparam), HIWORD(lparam),
                                                                DXGI_FORMAT_UNKNOWN, 0)))
                     create_render_target(*g_app);
+                else
+                    create_render_target(*g_app);
             }
             return 0;
         case WM_ERASEBKGND: return 1;

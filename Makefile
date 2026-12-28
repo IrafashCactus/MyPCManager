@@ -1,4 +1,4 @@
-# My PC Manager — Cross-Compilation Makefile (MinGW-w64 x64)
+# My PC Manager — MinGW-w64 C11/C++17 build (Windows x64)
 
 CC          := x86_64-w64-mingw32-gcc
 CXX         := x86_64-w64-mingw32-g++
@@ -28,8 +28,9 @@ CPPFLAGS    := -Iinclude \
                -D_WIN32_WINNT=0x0A00
 
 CFLAGS      := -std=c11 -Wall -Wextra -Wpedantic $(MODE_CFLAGS) -MMD -MP
-LDFLAGS     := -mwindows -municode -static-libgcc $(MODE_LDFLAGS)
-LDLIBS      := -luser32 -lkernel32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -liphlpapi -lws2_32 -ldnsapi -lsetupapi -lpsapi
+CXXFLAGS    := -std=c++17 -Wall -Wextra -Wpedantic $(MODE_CFLAGS) -MMD -MP
+LDFLAGS     := -mwindows -municode $(MODE_LDFLAGS)
+LDLIBS      := -luser32 -lkernel32 -lgdi32 -ldwmapi -lshell32 -lole32 -luuid -ladvapi32 -liphlpapi -lws2_32 -ldnsapi -lsetupapi -lpsapi -ld3d11 -ldxgi -ld3dcompiler -limm32
 
 # Independent compile/link check for the public C APIs from a C++17 caller.
 INTEROP_DIR      := $(BUILD_DIR)/obj/interop
@@ -51,9 +52,9 @@ INTEROP_DEPS     := $(INTEROP_OBJS:.o=.d)
 INTEROP_CFLAGS   := -std=c11 -Wall -Wextra -Wpedantic -O0 -MMD -MP
 INTEROP_CXXFLAGS := -std=c++17 -Wall -Wextra -Wpedantic -O0 -MMD -MP
 
-SRCS := src/main.c \
-        src/app/application.c \
-        src/app/window.c \
+IMGUI_DIR := third_party/imgui
+
+C_SRCS := src/main.c \
         src/modules/power.c \
         src/modules/cleaner.c \
         src/modules/storage.c \
@@ -64,7 +65,19 @@ SRCS := src/main.c \
         src/modules/logger.c \
         src/platform/windows/windows_utils.c
 
-OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(SRCS))
+CXX_SRCS := src/gui/imgui_host.cpp \
+            $(IMGUI_DIR)/imgui.cpp \
+            $(IMGUI_DIR)/imgui_draw.cpp \
+            $(IMGUI_DIR)/imgui_tables.cpp \
+            $(IMGUI_DIR)/imgui_widgets.cpp \
+            $(IMGUI_DIR)/backends/imgui_impl_win32.cpp \
+            $(IMGUI_DIR)/backends/imgui_impl_dx11.cpp
+
+CPPFLAGS += -I$(IMGUI_DIR) -I$(IMGUI_DIR)/backends
+
+C_OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(C_SRCS))
+CXX_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(CXX_SRCS))
+OBJS := $(C_OBJS) $(CXX_OBJS)
 DEPS := $(OBJS:.o=.d)
 
 .PHONY: all debug release interop-check clean help
@@ -98,11 +111,15 @@ $(INTEROP_DIR)/%.o: %.cpp
 
 $(MODE_TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
+	$(CXX) $(OBJS) -o $@ $(LDFLAGS) -static-libgcc -static-libstdc++ $(LDLIBS)
 
 $(OBJ_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 clean:
 	rm -rf $(BUILD_DIR)/obj $(TARGET)

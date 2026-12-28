@@ -1,8 +1,8 @@
 # My PC Manager
 
-A lightweight, native Windows desktop utility written in **C11** using the **Win32 API**.
+A lightweight Windows desktop utility with a **C11 system layer** and a **C++17 Dear ImGui interface**.
 
-> **Status:** Early working application with system monitoring, storage scans, temporary-file cleanup, power management, network tools, and read-only Windows maintenance inspection.
+> **Status:** The Dear ImGui dashboard is implemented. Overview monitoring, battery status, and logical volume capacity are connected. Other module pages remain explicitly unavailable in this dashboard until their controls are integrated.
 
 ## Objectives
 
@@ -14,10 +14,10 @@ A lightweight, native Windows desktop utility written in **C11** using the **Win
 
 ## Technology Stack
 
-- **Language:** C (C11 standard)
+- **Languages:** C (C11 modules) and C++ (C++17 GUI host)
 - **Target OS:** Windows 10 / 11 (x64)
-- **UI:** Native Win32 API (Unicode)
-- **Compiler:** MinGW-w64 GCC (`x86_64-w64-mingw32-gcc`)
+- **UI:** Dear ImGui with official Win32 and Direct3D 11 backends
+- **Compiler:** MinGW-w64 GCC and G++ (`x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-g++`)
 - **Build System:** GNU Make (`Makefile`)
 - **Development Environment:** Ubuntu on WSL
 - **Version Control:** Git
@@ -27,7 +27,8 @@ A lightweight, native Windows desktop utility written in **C11** using the **Win
 ```text
 MyPCManager/
 ├── src/
-│   ├── main.c                       # wWinMain entry point
+│   ├── main.c                       # wWinMain delegates to the C-compatible GUI host
+│   ├── gui/imgui_host.cpp           # Win32/D3D11 lifecycle and dashboard
 │   ├── app/
 │   │   ├── application.c            # App lifecycle and message loop
 │   │   └── window.c                 # Main window, tabs, controls, and UI event handling
@@ -43,6 +44,7 @@ MyPCManager/
 │   └── platform/
 │       └── windows/
 │           └── windows_utils.c      # Shared Win32 helper utilities
+├── third_party/imgui/               # Pinned upstream core and official backends
 ├── include/
 │   ├── common.h                     # Shared constants and MpmStatus enum
 │   ├── app/                         # Application and window headers
@@ -84,6 +86,7 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for full setup, debugging, and Gi
 make          # Build optimized release binary: build/PCManager.exe
 make debug    # Build with debug symbols (-g3 -O0 -DMPM_DEBUG)
 make release  # Build optimized, stripped release binary (-O2 -DNDEBUG)
+make interop-check # Build C modules and C++ linkage smoke test
 make clean    # Remove generated build artifacts
 make help     # Show available targets
 ```
@@ -94,17 +97,19 @@ To run the built executable from WSL on Windows:
 ./build/PCManager.exe
 ```
 
-## Current Features
+The executable vendors Dear ImGui v1.93.1, so no ImGui installation step is
+needed. GCC/G++ MinGW-w64 and GNU Make are required. C++ runtime libraries are
+linked statically; Direct3D, DXGI, D3DCompiler and other Windows system DLLs are
+provided by Windows.
 
-- **Power management:** Confirmed shutdown/restart scheduling, immediate actions, and cancellation.
-- **Storage:** Drive capacity listing and read-only folder scans with largest-file summaries.
-- **Cleanup:** Preview and confirmed cleanup for selected temporary locations and the Recycle Bin.
-- **Monitoring:** CPU, memory, system-drive, battery charge, and battery capacity health estimate when reported by the device.
-- **Network:** Adapter details, user-requested ICMP and DNS checks, and confirmed DNS cache flushing.
-- **Windows maintenance:** Manually refreshed process snapshots, read-only startup entries, and a limited Windows Update service-status overview.
-- **Logging:** Local activity summaries with a bounded log file.
+## Dashboard status
 
-Battery capacity health is unavailable on devices that do not expose design and full-charge capacity through Windows. The Windows Update panel reports service state only; it does not determine update history or whether the system is up to date.
+- **Overview and System Monitor:** Real CPU, physical memory and Windows system-drive metrics from the existing C monitor module; fixed 60-sample CPU/memory history.
+- **Battery:** Charge, AC/charging state and capacity health when Windows/device firmware reports it. Queried every 15 seconds.
+- **Storage Scanner:** Real logical volume labels and capacity/free space from the C storage module.
+- **Other pages:** Navigation is present, with clear status text for features that are not yet integrated into this GUI. The existing C modules remain in the project.
+
+Network throughput is shown as unavailable because no throughput sampling API is exposed by the current modules. Battery capacity health is unavailable on devices that do not expose design and full-charge capacity through Windows.
 
 ## License
 

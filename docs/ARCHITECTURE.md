@@ -1,84 +1,72 @@
 # Architecture
 
-This document describes the current architecture of **My PC Manager** and the conventions used as features are added.
-
-## Architectural Goals
-
-1. **Native first:** Built directly on Win32 APIs in C11 for low memory footprint, instant startup, and zero external runtime dependencies.
-2. **Modular isolation:** Each maintenance domain lives in its own header/source pair and communicates through explicit data structures and `MpmStatus` return codes.
-3. **No background services:** All work runs on demand inside the user-launched desktop process.
-4. **No hidden global state:** Application and window state are stored in structs (`MpmApp`, `MpmWindow`) and passed explicitly via pointers.
-5. **Explicit error handling:** Every fallible function returns an `MpmStatus` code rather than silently ignoring errors or pretending to succeed.
-
-## Layered Structure
+My PC Manager uses a mixed C/C++ desktop architecture. Existing system
+functionality remains in independent C11 modules. A C++17 host owns the window,
+renderer, event loop, and Dear ImGui dashboard.
 
 ```text
-+-------------------------------------------------------+
-|                   src/main.c                          |
-|         (wWinMain entry point, top-level error)       |
-+--------------------------+----------------------------+
-                           |
-                           v
-+-------------------------------------------------------+
-|                    src/app/                           |
-|   application.c (lifecycle, message loop)             |
-|   window.c      (Win32 window class & procedure)      |
-+--------------------------+----------------------------+
-                           |  (planned calls via headers)
-                           v
-+-------------------------------------------------------+
-|                   src/modules/                        |
-|  power | cleaner | storage | monitor | battery        |
-|  network | maintenance | logger                       |
-+--------------------------+----------------------------+
-                           |
-                           v
-+-------------------------------------------------------+
-|              src/platform/windows/                    |
-|   windows_utils.c (shared Win32 helpers & errors)     |
-+--------------------------+----------------------------+
-                           |
-                           v
-+-------------------------------------------------------+
-|         Native Windows 10/11 APIs (x64)               |
-|         user32.dll, kernel32.dll, etc.                |
-+-------------------------------------------------------+
+src/main.c (Unicode wWinMain, C11)
+        | include/gui/imgui_host.h (C ABI)
+        v
+src/gui/imgui_host.cpp (C++17, single UI thread)
+        |                          |
+        |                          +-- Dear ImGui core + official Win32/DX11 backends
+        v
+existing C11 modules --------------------> Windows APIs
 ```
 
-## Module Responsibilities
+## Application lifecycle
 
-| Module | Header | Responsibility |
+`wWinMain` in `src/main.c` calls `mpm_imgui_host_run()` through the C-compatible
+declaration in `include/gui/imgui_host.h`. The host registers and creates one
+Win32 window, initializes a Direct3D 11 device and swap chain, initializes the
+Dear ImGui context and official backends, and owns one `PeekMessageW` loop.
+There is no concurrent legacy `GetMessage` loop. `WM_SIZE` releases and
+recreates the swap-chain render target. Shutdown tears down ImGui, D3D objects,
+the window, and the registered class.
+
+The old `src/app/application.c` and `src/app/window.c` implementation remains in
+the repository for reference and preservation, but it is intentionally excluded
+from the new executable target.
+
+## Module boundary and ownership
+
+Module headers in `include/modules/` expose C declarations and C-compatible
+structures. They use `extern "C"` guards when included by C++. The dashboard
+calls the existing APIs directly; no duplicate system sampling logic is kept in
+C++. Output structures and sampler state are owned by the caller. The monitor
+sampler is an `AppState` member owned by the UI host. The GUI does not call
+cleaner allocation APIs or assume ownership of module-managed memory.
+
+| Dashboard data | Existing API | Update behavior |
 | --- | --- | --- |
-| `application` | `include/app/application.h` | Initializes core state, owns the main window, runs the Win32 message loop, and handles clean shutdown. |
-| `window` | `include/app/window.h` | Registers the window class, creates/destroys the Win32 window, and dispatches UI messages using `GWLP_USERDATA` instead of globals. |
-| `power` | `include/modules/power.h` | Schedules shutdown/restart with countdown and supports cancellation. |
-| `cleaner` | `include/modules/cleaner.h` | Performs read-only preview scans of safe temp directories and executes deletion only after explicit confirmation. |
-| `storage` | `include/modules/storage.h` | Enumerates logical drives and queries total/free space. |
-| `monitor` | `include/modules/monitor.h` | Samples CPU, RAM, and disk usage without heavy background polling. |
-| `battery` | `include/modules/battery.h` | Reads battery presence, charge state, charge percentage, and design/full-charge capacity when exposed by the device. |
-| `network` | `include/modules/network.h` | Lists adapters, tests IPv4 connectivity and DNS resolution, and flushes the DNS cache. |
-| `maintenance` | `include/modules/maintenance.h` | Enumerates a point-in-time process list, lists Run/RunOnce and Startup folder entries, and reads status for Windows Update-related services. |
-| `logger` | `include/modules/logger.h` | Records structured maintenance events to a runtime-resolved, size-bounded log file. |
-| `windows_utils` | `include/platform/windows_utils.h` | Centralizes reusable Win32 helpers such as `FormatMessageW` error formatting. |
+| CPU, memory, system-drive capacity | `mpm_monitor_init_cpu_sampler`, `mpm_monitor_sample` | Approximately once a second; first CPU sample is a baseline |
+| Battery charge, AC and capacity health | `mpm_battery_query` | Every 15 seconds |
+| Logical volume labels/capacity | `mpm_storage_list_volumes` | Initial load and user-requested refresh |
 
-## Communication Between Modules
+Each metric checks its validity/status before showing a value. The UI does not
+invent network throughput; no throughput API is exposed by the existing modules.
+Power, cleaner, network and maintenance navigation currently identify their
+dashboard integration as pending. Existing C module APIs and safety behavior
+remain available and unchanged.
 
-- **Common contract (`include/common.h`):** Defines `MpmStatus` and `mpm_status_to_string()`. Modules must not include headers from `src/app/` or `include/app/`.
-- **Data ownership:** Callers allocate output structs or buffers and pass them by pointer alongside buffer capacities. Modules do not leak hidden heap allocations back to the UI layer.
-- **UI decoupling:** Feature modules never create message boxes or assume UI state. The `app/` layer translates `MpmStatus` results into user-facing dialogs or views.
-- **Honest stubs:** Unimplemented module functions return `MPM_ERR_NOT_IMPLEMENTED` rather than faking success.
+## Threading and responsiveness
 
-## Windows API Integration
+Dear ImGui and Direct3D calls stay on the main UI thread. Current connected
+operations are point-in-time Windows API queries; no recursive folder scans or
+network diagnostics are launched by this dashboard. If those longer operations
+are connected later, they must use a worker and publish copied result data back
+to the UI thread. Minimized windows wait for messages instead of rendering in a
+busy loop.
 
-- **Unicode throughout:** Compiled with `-DUNICODE -D_UNICODE`, using wide-character (`W`) Win32 APIs and `wWinMain` (`-municode`).
-- **Lean headers:** Compiled with `-DWIN32_LEAN_AND_MEAN` and `-D_WIN32_WINNT=0x0A00` (Windows 10/11 target).
-- **Native system libraries:** The Makefile links the Windows libraries used by the current UI and modules, including `shell32`, `setupapi`, `iphlpapi`, `ws2_32`, and `dnsapi`, with `-static-libgcc`.
-- **Dynamic paths only:** Future file and log operations must resolve paths at runtime (`GetTempPathW`, `SHGetKnownFolderPath`) rather than hardcoding drive letters or usernames.
-- **Maintenance inspection:** Process details are queried with limited process rights; inaccessible path and memory fields are marked unavailable. Update reporting is limited to service status and makes no update-compliance claim.
+## Build and dependencies
 
-## Coding Conventions
+GNU Make compiles C files with MinGW GCC in C11 mode and C++ files with MinGW
+G++ in C++17 mode. C and C++ objects use separate build paths, generated header
+dependencies, and the final executable is linked with G++. The build statically
+links libgcc and libstdc++; Win32, Direct3D 11, DXGI and D3DCompiler remain
+Windows system DLL dependencies.
 
-- Prefix public functions with `mpm_`, types with `Mpm`, and macros/enum constants with `MPM_`.
-- Use header guards matching the path: `MPM_<SUBDIR>_<FILE>_H`.
-- Keep headers self-contained by including every standard header their declarations use.
-- Clean up all Win32 handles, registrations, and memory on both normal and error exit paths.
+Dear ImGui v1.93.1 is pinned in `third_party/imgui/UPSTREAM.md`. The project
+builds the core and the official Win32 and DX11 backends directly. No ImPlot,
+package manager, or GUI runtime installation is required.

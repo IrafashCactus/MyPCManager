@@ -3,9 +3,7 @@
 
 /**
  * @file imgui_host.h
- * @brief C-compatible entry point for the future Dear ImGui host.
- *
- * This declaration does not activate or implement the GUI host.
+ * @brief C-compatible entry point for the Dear ImGui desktop host.
  */
 
 #include <windows.h>

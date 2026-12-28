@@ -1,94 +1,63 @@
 # Development Guide
 
-## Environment Setup (Ubuntu on WSL)
+## Toolchain
 
-My PC Manager is developed on Ubuntu under WSL and cross-compiled to a native Windows x64 executable using MinGW-w64.
-
-### 1. Install Required Packages
+Build from Ubuntu/WSL using MinGW-w64 GCC, G++, GNU Make, and binutils:
 
 ```bash
-sudo apt update
-sudo apt install -y gcc-mingw-w64-x86-64 make git
-```
-
-Optional tools useful for inspecting executables and debugging:
-
-```bash
-sudo apt install -y binutils-mingw-w64-x86-64 file
-```
-
-### 2. Verify Installation
-
-```bash
+sudo apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 make binutils-mingw-w64-x86-64
 x86_64-w64-mingw32-gcc --version
-make --version
+x86_64-w64-mingw32-g++ --version
 ```
 
-## Building the Project
+The project vendors Dear ImGui v1.93.1 core and its official Win32/DX11
+backends under `third_party/imgui/`; no separate ImGui download is needed.
 
-All build commands run from the repository root:
-
-| Command | Effect |
-| --- | --- |
-| `make` | Builds the optimized release binary at `build/PCManager.exe`. |
-| `make debug` | Builds with `-g3 -O0 -DMPM_DEBUG` for debugging. |
-| `make release` | Builds with `-O2 -DNDEBUG` and strips symbols (`-s`). |
-| `make clean` | Removes `build/obj/` and `build/PCManager.exe` (keeps `build/.gitkeep`). |
-| `make help` | Prints available targets and descriptions. |
-
-Object files are separated under `build/obj/debug/` and `build/obj/release/`, so switching between debug and release never mixes incompatible `.o` files. Header dependency files (`.d`) are generated automatically with `-MMD -MP`.
-
-## Running and Verifying on Windows
-
-WSL can launch Windows executables directly via interop:
+## Build
 
 ```bash
-./build/PCManager.exe
+make             # release build at build/PCManager.exe
+make debug       # debug build at build/PCManager.exe
+make release     # optimized release build at build/PCManager.exe
+make interop-check # build C modules with a C++17 caller and link the C symbols
+make clean
 ```
 
-You can also copy `build/PCManager.exe` to a Windows folder or run it from PowerShell/Command Prompt:
+C files compile as C11 with GCC. C++ files compile as C++17 with G++. The
+resulting objects are linked by G++; libgcc and libstdc++ are linked statically.
+Dear ImGui uses the Windows system libraries D3D11, DXGI, D3DCompiler, DWM and
+the existing Win32/module libraries. Header dependency files are generated
+under separate `build/obj/debug` and `build/obj/release` trees.
 
-```powershell
-.\build\PCManager.exe
-```
+## Run and runtime verification
 
-To verify the binary format and imported DLLs from WSL:
+On Windows, run `build\\PCManager.exe` from Explorer, Command Prompt, or
+PowerShell. WSL cross-compilation creates a Windows PE executable but does not
+verify window creation, rendering, resize behavior, device-driver compatibility,
+live metrics, or shutdown on a real Windows desktop. Those require Windows 10/11
+runtime testing.
+
+Inspect the artifact and imports from WSL:
 
 ```bash
 file build/PCManager.exe
-x86_64-w64-mingw32-objdump -p build/PCManager.exe | grep "DLL Name"
+x86_64-w64-mingw32-objdump -p build/PCManager.exe | grep 'DLL Name'
 ```
 
-The executable should be a `PE32+ executable (GUI) x86-64`. Imported DLLs vary with the APIs linked by the Makefile; they should be Windows system libraries. This inspection does not replace running the application on Windows.
+The expected file type is PE32+ x86-64 GUI. C++ runtime DLLs should not be
+required because libgcc/libstdc++ are statically linked. Windows system DLLs,
+including D3DCompiler, remain runtime requirements supplied by Windows.
 
-## Debugging
+## Project structure
 
-1. Build with debugging symbols:
-   ```bash
-   make debug
-   ```
-2. On Windows, you can attach a MinGW-compatible debugger (such as `gdb` from MSYS2/WinLibs) or inspect runtime errors using `mpm_win32_format_error()`.
-3. Keep compiler warnings clean: the `Makefile` compiles with `-std=c11 -Wall -Wextra -Wpedantic`. Resolve warnings at the root cause instead of disabling them.
+- `src/modules/*.c`: retained C11 system APIs.
+- `src/gui/imgui_host.cpp`: Win32/D3D11 host and dashboard.
+- `include/gui/imgui_host.h`: minimal C-compatible entry point.
+- `third_party/imgui/`: pinned upstream Dear ImGui core and official backends.
+- `src/app/application.c`, `src/app/window.c`: preserved legacy GUI source,
+  excluded from the new executable.
 
-## Git Workflow
-
-- Create feature branches from `master`/`main` (e.g., `git checkout -b feat/storage-volumes`).
-- Never commit generated binaries, object files, or local logs; `.gitignore` already excludes them.
-- Keep commits focused and descriptive:
-  ```bash
-  git status
-  git add <files>
-  git commit -m "Add logical volume enumeration in storage module"
-  ```
-- Before committing code changes, run:
-  ```bash
-  make clean && make debug && make release
-  ```
-
-## Adding a New Module
-
-1. Add declarations and doc comments in `include/modules/<name>.h`.
-2. Add the implementation in `src/modules/<name>.c`.
-3. Register the `.c` file in `SRCS` inside the `Makefile`.
-4. Add focused tests when a test harness is available.
-5. Update `docs/ARCHITECTURE.md` if module boundaries change.
+Keep module headers independent from GUI types. If a future connected feature
+can run for a noticeable time (folder scans or network diagnostics), run it on a
+worker and marshal an owned result snapshot back to the UI thread. Never call
+Dear ImGui from worker threads.

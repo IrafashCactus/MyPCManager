@@ -22,9 +22,8 @@ SetupIconFile=..\..\assets\shine_cactus_app.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 Compression=lzma2/ultra64
 SolidCompression=yes
-CloseApplications=no
+CloseApplications=yes
 RestartApplications=no
-RestartManagerCloseApplications=no
 LicenseFile=..\..\LICENSE
 
 [Languages]

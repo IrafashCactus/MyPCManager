@@ -87,6 +87,7 @@ make          # Build optimized release binary: build/PCManager.exe
 make debug    # Build with debug symbols (-g3 -O0 -DMPM_DEBUG)
 make release  # Build optimized, stripped release binary (-O2 -DNDEBUG)
 make interop-check # Build C modules and C++ linkage smoke test
+make installer # Build the portable Release EXE and Inno Setup installer (Windows only)
 make clean    # Remove generated build artifacts
 make help     # Show available targets
 ```
@@ -126,6 +127,13 @@ Use the [Windows test report template](docs/WINDOWS_TEST_REPORT_TEMPLATE.md)
 when recording validation results.
 Review the [final release audit](docs/FINAL_RELEASE_AUDIT.md) for repository
 audit findings and remaining Windows-only validation.
+
+## Windows beta installer
+
+The version `1.0.0-beta.1` installer is optional and is built from the existing
+Release executable with Inno Setup 6. The portable executable remains available
+at [build/PCManager.exe](build/PCManager.exe). Installer instructions are in
+[packaging/windows/README.md](packaging/windows/README.md).
 
 ## License
 

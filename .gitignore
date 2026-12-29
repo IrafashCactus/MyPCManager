@@ -24,3 +24,7 @@ desktop.ini
 # Runtime logs and temporary data
 *.log
 *.tmp
+
+# Generated release and installer artifacts
+dist/*
+!dist/.gitkeep

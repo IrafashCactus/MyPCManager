@@ -6,8 +6,8 @@ IDR_MPM_LOGO_IMAGE RCDATA "assets/shine_cactus_logo.jpeg"
 IDR_MPM_WORDMARK_IMAGE RCDATA "assets/shine_cactus_wordmark.jpeg"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION 1,0,0,1
+PRODUCTVERSION 1,0,0,1
 FILEFLAGSMASK 0x3f
 #ifdef MPM_DEBUG
 FILEFLAGS 0x1
@@ -24,11 +24,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Shine Cactus"
             VALUE "FileDescription", "Shine Cactus PC Manager"
-            VALUE "FileVersion", "0.1.0"
+            VALUE "FileVersion", "1.0.0-beta.1"
             VALUE "InternalName", "PCManager"
             VALUE "OriginalFilename", "PCManager.exe"
             VALUE "ProductName", "Shine Cactus PC Manager"
-            VALUE "ProductVersion", "0.1.0"
+            VALUE "ProductVersion", "1.0.0-beta.1"
         END
     END
     BLOCK "VarFileInfo"

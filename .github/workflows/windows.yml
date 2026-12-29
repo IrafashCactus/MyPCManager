@@ -103,6 +103,28 @@ jobs:
             throw "PCManager shutdown returned code $($process.ExitCode)"
           }
 
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & .\scripts\build_installer.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify installer package
+        shell: pwsh
+        run: |
+          $installer = Resolve-Path ".\dist\ShineCactus-PCManager-Setup-1.0.0-beta.1.exe"
+          $checksum = Resolve-Path ".\dist\ShineCactus-PCManager-Setup-1.0.0-beta.1.exe.sha256"
+          if ((Get-Item $installer).Length -le 0) { throw "Installer is empty" }
+          if ((Get-Item $checksum).Length -le 0) { throw "Checksum file is empty" }
+          $actual = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLowerInvariant()
+          $recorded = (Get-Content $checksum -Raw).Trim().ToLowerInvariant()
+          if ($recorded -notmatch '^[0-9a-f]{64}$') { throw "Invalid SHA-256 checksum format" }
+          if ($actual -ne $recorded) { throw "Installer checksum mismatch" }
+
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -112,3 +134,5 @@ jobs:
             build/PCManager.exe
             build/obj/debug/PCManager.exe
             build/obj/release/PCManager.exe
+            dist/ShineCactus-PCManager-Setup-1.0.0-beta.1.exe
+            dist/ShineCactus-PCManager-Setup-1.0.0-beta.1.exe.sha256

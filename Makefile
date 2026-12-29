@@ -100,7 +100,7 @@ else
     RESOURCE_CPPFLAGS :=
 endif
 
-.PHONY: all debug release interop-check unit-check integration-check test clean help
+.PHONY: all debug release interop-check unit-check integration-check test installer clean help
 
 all: $(BUILD_MODE)
 
@@ -125,6 +125,9 @@ integration-check: interop-check unit-check
 
 test: integration-check
 	@echo "Cross-compiled test suite. Windows PE execution requires Windows runtime or Wine."
+
+installer: release
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_installer.ps1
 
 $(UNIT_TARGET): $(UNIT_OBJS)
 	@mkdir -p $(dir $@)
@@ -176,6 +179,7 @@ help:
 	@echo "  make unit-check     Compile focused C unit smoke tests"
 	@echo "  make integration-check  Build interoperability and integration smoke tests"
 	@echo "  make test           Build the full cross-compiled test suite"
+	@echo "  make installer      Build the Release EXE and Inno Setup installer (Windows only)"
 	@echo "  make clean    Remove generated object files and executable"
 	@echo "  make help     Display this help message"
 
